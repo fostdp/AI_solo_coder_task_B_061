@@ -123,6 +123,7 @@ async def get_maintenance_plan():
 @app.on_event("startup")
 async def startup_event():
     loop = asyncio.get_event_loop()
+    alert_service.init_email_aggregator(loop)
     mqtt_service.start_mqtt(loop)
     print("Application started - MQTT subscriber active")
 

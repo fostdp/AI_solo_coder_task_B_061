@@ -9,12 +9,61 @@ import config
 import influx_service
 import health_model
 
-
 _threshold_exceed_start: dict[str, dict[str, datetime]] = defaultdict(dict)
 _moisture_history: dict[str, list[float]] = defaultdict(list)
 _active_alerts: dict[str, dict] = {}
 
 _ws_connections: list = []
+
+
+class EmailAggregator:
+    def __init__(self):
+        self._pending: dict[str, list[dict]] = defaultdict(list)
+        self._timers: dict[str, asyncio.TimerHandle] = {}
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._window = 60
+
+    def set_loop(self, loop: asyncio.AbstractEventLoop):
+        self._loop = loop
+
+    def enqueue(self, level: int, alert_type: str, subject_prefix: str, entries: list[dict]):
+        if not self._loop:
+            self._loop = asyncio.get_event_loop()
+        key = f"L{level}_{alert_type}"
+        self._pending[key].extend(entries)
+        if key in self._timers:
+            self._timers[key].cancel()
+        self._timers[key] = self._loop.call_later(
+            self._window, self._flush, key, subject_prefix
+        )
+
+    def _flush(self, key: str, subject_prefix: str):
+        entries = self._pending.pop(key, [])
+        self._timers.pop(key, None)
+        if not entries:
+            return
+        level = entries[0].get("level", 1)
+        level_text = {1: "一级", 2: "二级", 3: "三级"}.get(level, "")
+        turbine_ids = sorted(set(e.get("turbine_id", "") for e in entries))
+        subject = f"[{level_text}告警聚合] {subject_prefix} - 涉及{len(turbine_ids)}台风机"
+        body_parts = [f"<h3>{level_text}告警聚合报告</h3>"]
+        body_parts.append(f"<p>告警数量: {len(entries)}</p>")
+        body_parts.append(f"<p>涉及风机: {', '.join(turbine_ids[:20])}{'...' if len(turbine_ids) > 20 else ''}</p>")
+        body_parts.append("<table border='1' cellpadding='4' cellspacing='0' style='border-collapse:collapse;'>")
+        body_parts.append("<tr><th>风机</th><th>参数</th><th>值</th><th>阈值</th><th>时间</th></tr>")
+        for e in entries[:50]:
+            body_parts.append(
+                f"<tr><td>{e.get('turbine_id','')}</td><td>{e.get('parameter','')}</td>"
+                f"<td>{e.get('value','')}</td><td>{e.get('threshold','')}</td>"
+                f"<td>{e.get('timestamp','')}</td></tr>"
+            )
+        body_parts.append("</table>")
+        if len(entries) > 50:
+            body_parts.append(f"<p>... 仅显示前50条，共{len(entries)}条</p>")
+        _send_email_raw(subject, "".join(body_parts))
+
+
+_email_aggregator = EmailAggregator()
 
 
 def register_ws(websocket):
@@ -37,7 +86,7 @@ async def broadcast_alert(alert_data: dict):
         unregister_ws(ws)
 
 
-def send_email(subject: str, body: str):
+def _send_email_raw(subject: str, body: str):
     try:
         msg = MIMEMultipart()
         msg["From"] = config.SMTP_FROM
@@ -50,6 +99,10 @@ def send_email(subject: str, body: str):
             server.sendmail(config.SMTP_FROM, config.SMTP_TO, msg.as_string())
     except Exception as e:
         print(f"Email send failed: {e}")
+
+
+def init_email_aggregator(loop: asyncio.AbstractEventLoop):
+    _email_aggregator.set_loop(loop)
 
 
 async def process_reading(reading: dict):
@@ -100,9 +153,13 @@ async def _check_level1_alerts(turbine_id: str, reading: dict, now: datetime):
                             alert_data["message"], param_key, value, thresholds["critical"],
                         )
                         await broadcast_alert(alert_data)
-                        subject = f"[一级告警] 风机{turbine_id} {param_key}超阈值"
-                        body = f"<h3>一级告警</h3><p>{alert_data['message']}</p><p>时间: {now.isoformat()}</p>"
-                        send_email(subject, body)
+                        _email_aggregator.enqueue(
+                            1, "threshold_exceeded",
+                            f"参数超阈值持续10分钟",
+                            [{"turbine_id": turbine_id, "level": 1, "parameter": param_key,
+                              "value": value, "threshold": thresholds["critical"],
+                              "timestamp": now.isoformat()}],
+                        )
         else:
             key = f"{turbine_id}_{param_key}"
             if key in _threshold_exceed_start[turbine_id]:
@@ -130,16 +187,13 @@ async def _check_level2_alert(turbine_id: str, health_result: dict, reading: dic
                 alert_data["message"], "health_score", score, config.ALERT_LEVEL_2_THRESHOLD,
             )
             await broadcast_alert(alert_data)
-            subject = f"[二级告警] 风机{turbine_id} 健康评分{score}，需立即维护"
-            body = (
-                f"<h3>二级告警 - 健康评分过低</h3>"
-                f"<p>风机: {turbine_id}</p>"
-                f"<p>健康评分: {score}</p>"
-                f"<p>铁磁颗粒贡献: {health_result['ferromagnetic_contribution']}</p>"
-                f"<p>酸值贡献: {health_result['acid_contribution']}</p>"
-                f"<p>时间: {datetime.utcnow().isoformat()}</p>"
+            _email_aggregator.enqueue(
+                2, "health_score_low",
+                "健康评分低于60",
+                [{"turbine_id": turbine_id, "level": 2, "parameter": "health_score",
+                  "value": score, "threshold": config.ALERT_LEVEL_2_THRESHOLD,
+                  "timestamp": datetime.utcnow().isoformat()}],
             )
-            send_email(subject, body)
 
             _generate_work_order(turbine_id, score, reading)
     else:
@@ -178,16 +232,13 @@ async def _check_level3_alert(turbine_id: str, reading: dict):
                         config.ALERT_LEVEL_3_MOISTURE_PPM,
                     )
                     await broadcast_alert(alert_data)
-                    subject = f"[三级告警] 风机{turbine_id} 水分含量{moisture}ppm持续上升"
-                    body = (
-                        f"<h3>三级告警 - 水分含量持续上升</h3>"
-                        f"<p>风机: {turbine_id}</p>"
-                        f"<p>当前水分: {moisture}ppm</p>"
-                        f"<p>阈值: {config.ALERT_LEVEL_3_MOISTURE_PPM}ppm</p>"
-                        f"<p>趋势: 持续上升</p>"
-                        f"<p>时间: {datetime.utcnow().isoformat()}</p>"
+                    _email_aggregator.enqueue(
+                        3, "moisture_critical_rising",
+                        "水分含量超标且持续上升",
+                        [{"turbine_id": turbine_id, "level": 3, "parameter": "moisture_content",
+                          "value": moisture, "threshold": config.ALERT_LEVEL_3_MOISTURE_PPM,
+                          "timestamp": datetime.utcnow().isoformat()}],
                     )
-                    send_email(subject, body)
 
 
 _work_order_counter = 0

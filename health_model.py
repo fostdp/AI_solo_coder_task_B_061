@@ -1,5 +1,6 @@
 from collections import defaultdict, deque
 from datetime import datetime
+import statistics
 import config
 import influx_service
 
@@ -7,10 +8,40 @@ _ferrous_windows: dict[str, deque] = defaultdict(lambda: deque(maxlen=config.HEA
 _acid_windows: dict[str, deque] = defaultdict(lambda: deque(maxlen=config.HEALTH_WINDOW_SIZE))
 _health_history: dict[str, deque] = defaultdict(lambda: deque(maxlen=5))
 
+_median_buffers_ferrous: dict[str, deque] = defaultdict(lambda: deque(maxlen=5))
+_median_buffers_acid: dict[str, deque] = defaultdict(lambda: deque(maxlen=5))
+
+
+def _sigma_filter(turbine_id: str, raw_value: float, window: deque) -> float:
+    if len(window) < 5:
+        return raw_value
+    values = list(window)
+    mean = statistics.mean(values)
+    stdev = statistics.stdev(values)
+    if stdev == 0:
+        return raw_value
+    z_score = abs(raw_value - mean) / stdev
+    if z_score > 3.0:
+        return mean
+    return raw_value
+
+
+def _median_filter(value: float, buffer: deque) -> float:
+    buffer.append(value)
+    if len(buffer) < 3:
+        return value
+    return statistics.median(buffer)
+
 
 def calculate_health_score(turbine_id: str, ferromagnetic_particles: float, acid_value: float) -> dict:
-    _ferrous_windows[turbine_id].append(ferromagnetic_particles)
-    _acid_windows[turbine_id].append(acid_value)
+    filtered_ferrous = _sigma_filter(turbine_id, ferromagnetic_particles, _ferrous_windows[turbine_id])
+    filtered_acid = _sigma_filter(turbine_id, acid_value, _acid_windows[turbine_id])
+
+    filtered_ferrous = _median_filter(filtered_ferrous, _median_buffers_ferrous[turbine_id])
+    filtered_acid = _median_filter(filtered_acid, _median_buffers_acid[turbine_id])
+
+    _ferrous_windows[turbine_id].append(filtered_ferrous)
+    _acid_windows[turbine_id].append(filtered_acid)
 
     ferrous_window = list(_ferrous_windows[turbine_id])
     acid_window = list(_acid_windows[turbine_id])
