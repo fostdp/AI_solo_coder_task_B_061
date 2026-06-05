@@ -1,0 +1,164 @@
+turbine_models:
+  default:
+    health_window_size: 20
+    health_weight_ferrous: 0.6
+    health_weight_acid: 0.4
+    ferrous_rate_coefficient: 10
+    acid_rate_coefficient: 40
+    sigma_threshold: 3.0
+    median_buffer_size: 5
+    sensor_thresholds:
+      oil_temperature:
+        warning: 75.0
+        critical: 90.0
+      moisture_content:
+        warning: 300.0
+        critical: 500.0
+      ferromagnetic_particles:
+        warning: 50.0
+        critical: 100.0
+      viscosity:
+        warning: 320.0
+        critical: 400.0
+      acid_value:
+        warning: 1.5
+        critical: 2.5
+
+  2mw_standard:
+    health_window_size: 20
+    health_weight_ferrous: 0.6
+    health_weight_acid: 0.4
+    ferrous_rate_coefficient: 10
+    acid_rate_coefficient: 40
+    sigma_threshold: 3.0
+    median_buffer_size: 5
+    sensor_thresholds:
+      oil_temperature:
+        warning: 75.0
+        critical: 90.0
+      moisture_content:
+        warning: 300.0
+        critical: 500.0
+      ferromagnetic_particles:
+        warning: 50.0
+        critical: 100.0
+      viscosity:
+        warning: 320.0
+        critical: 400.0
+      acid_value:
+        warning: 1.5
+        critical: 2.5
+
+  2mw_offshore:
+    health_window_size: 25
+    health_weight_ferrous: 0.65
+    health_weight_acid: 0.35
+    ferrous_rate_coefficient: 12
+    acid_rate_coefficient: 35
+    sigma_threshold: 2.5
+    median_buffer_size: 7
+    sensor_thresholds:
+      oil_temperature:
+        warning: 70.0
+        critical: 85.0
+      moisture_content:
+        warning: 250.0
+        critical: 400.0
+      ferromagnetic_particles:
+        warning: 40.0
+        critical: 80.0
+      viscosity:
+        warning: 310.0
+        critical: 380.0
+      acid_value:
+        warning: 1.2
+        critical: 2.0
+
+  3mw_offshore:
+    health_window_size: 30
+    health_weight_ferrous: 0.55
+    health_weight_acid: 0.45
+    ferrous_rate_coefficient: 15
+    acid_rate_coefficient: 30
+    sigma_threshold: 2.5
+    median_buffer_size: 7
+    sensor_thresholds:
+      oil_temperature:
+        warning: 80.0
+        critical: 95.0
+      moisture_content:
+        warning: 200.0
+        critical: 350.0
+      ferromagnetic_particles:
+        warning: 35.0
+        critical: 70.0
+      viscosity:
+        warning: 300.0
+        critical: 370.0
+      acid_value:
+        warning: 1.0
+        critical: 1.8
+
+turbine_model_mapping:
+  T001: 2mw_standard
+  T002: 2mw_standard
+  T003: 2mw_standard
+  T004: 2mw_standard
+  T005: 2mw_standard
+  T006: 2mw_standard
+  T007: 2mw_standard
+  T008: 2mw_standard
+  T009: 2mw_standard
+  T010: 2mw_standard
+  T011: 2mw_offshore
+  T012: 2mw_offshore
+  T013: 2mw_offshore
+  T014: 2mw_offshore
+  T015: 2mw_offshore
+  T016: 3mw_offshore
+  T017: 3mw_offshore
+  T018: 3mw_offshore
+  T019: 3mw_offshore
+  T020: 3mw_offshore
+
+alert:
+  level1_duration: 600
+  level2_threshold: 60.0
+  level3_moisture_ppm: 500.0
+  email_aggregation_window: 60
+
+mqtt:
+  broker: localhost
+  port: 1883
+  topic: "windfarm/+/gearbox/+"
+  num_groups: 8
+  turbines_per_group: 10
+  group_queue_size: 500
+
+influxdb:
+  url: http://localhost:8086
+  token: wind-monitor-admin-token
+  org: wind-farm
+  buckets:
+    sensor: sensor_data
+    alerts: alerts
+    health: health_scores
+    workorders: work_orders
+
+redis:
+  url: redis://localhost:6379/0
+  channels:
+    sensor_data: wind:sensor_data
+    health_events: wind:health_events
+    alert_events: wind:alert_events
+
+smtp:
+  host: smtp.example.com
+  port: 587
+  user: alerts@windfarm.com
+  password: password
+  from: alerts@windfarm.com
+  to:
+    - ops@windfarm.com
+
+num_turbines: 80

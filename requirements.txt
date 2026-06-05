@@ -3,3 +3,5 @@ uvicorn[standard]==0.24.0
 influxdb-client==1.38.0
 paho-mqtt==1.6.1
 pydantic==2.5.2
+redis[hiredis]==5.0.1
+pyyaml==6.0.1

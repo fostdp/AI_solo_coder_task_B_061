@@ -1,36 +1,93 @@
-INFLUX_URL = "http://localhost:8086"
-INFLUX_TOKEN = "wind-monitor-admin-token"
-INFLUX_ORG = "wind-farm"
-INFLUX_BUCKET_SENSOR = "sensor_data"
-INFLUX_BUCKET_ALERTS = "alerts"
-INFLUX_BUCKET_HEALTH = "health_scores"
-INFLUX_BUCKET_WORKORDERS = "work_orders"
+import yaml
+import os
+from typing import Optional
 
-MQTT_BROKER = "localhost"
-MQTT_PORT = 1883
-MQTT_TOPIC = "windfarm/+/gearbox/+"
+_CONFIG = None
 
-ALERT_LEVEL_1_DURATION = 600
-ALERT_LEVEL_2_THRESHOLD = 60.0
-ALERT_LEVEL_3_MOISTURE_PPM = 500.0
+_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "health_config.yaml")
 
-HEALTH_WINDOW_SIZE = 20
-HEALTH_WEIGHT_FERROUS = 0.6
-HEALTH_WEIGHT_ACID = 0.4
 
-SENSOR_THRESHOLDS = {
-    "oil_temperature": {"warning": 75.0, "critical": 90.0},
-    "moisture_content": {"warning": 300.0, "critical": 500.0},
-    "ferromagnetic_particles": {"warning": 50.0, "critical": 100.0},
-    "viscosity": {"warning": 320.0, "critical": 400.0},
-    "acid_value": {"warning": 1.5, "critical": 2.5},
-}
+def _load_yaml() -> dict:
+    with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
 
-SMTP_HOST = "smtp.example.com"
-SMTP_PORT = 587
-SMTP_USER = "alerts@windfarm.com"
-SMTP_PASSWORD = "password"
-SMTP_FROM = "alerts@windfarm.com"
-SMTP_TO = ["ops@windfarm.com"]
 
-NUM_TURBINES = 80
+def get_config() -> dict:
+    global _CONFIG
+    if _CONFIG is None:
+        _CONFIG = _load_yaml()
+    return _CONFIG
+
+
+def reload_config():
+    global _CONFIG
+    _CONFIG = _load_yaml()
+    return _CONFIG
+
+
+def get_turbine_model(turbine_id: str) -> str:
+    cfg = get_config()
+    mapping = cfg.get("turbine_model_mapping", {})
+    return mapping.get(turbine_id, "default")
+
+
+def get_model_config(turbine_id: str) -> dict:
+    cfg = get_config()
+    model_name = get_turbine_model(turbine_id)
+    models = cfg.get("turbine_models", {})
+    return models.get(model_name, models.get("default", {}))
+
+
+def get_sensor_thresholds(turbine_id: str) -> dict:
+    mc = get_model_config(turbine_id)
+    return mc.get("sensor_thresholds", {})
+
+
+INFLUX_URL = property(lambda self: get_config()["influxdb"]["url"])
+INFLUX_TOKEN = property(lambda self: get_config()["influxdb"]["token"])
+INFLUX_ORG = property(lambda self: get_config()["influxdb"]["org"])
+
+
+def _g(key: str, default=None):
+    cfg = get_config()
+    keys = key.split(".")
+    val = cfg
+    for k in keys:
+        if isinstance(val, dict):
+            val = val.get(k)
+        else:
+            return default
+        if val is None:
+            return default
+    return val
+
+
+INFLUX_URL = lambda: _g("influxdb.url", "http://localhost:8086")
+INFLUX_TOKEN = lambda: _g("influxdb.token", "")
+INFLUX_ORG = lambda: _g("influxdb.org", "wind-farm")
+INFLUX_BUCKET_SENSOR = lambda: _g("influxdb.buckets.sensor", "sensor_data")
+INFLUX_BUCKET_ALERTS = lambda: _g("influxdb.buckets.alerts", "alerts")
+INFLUX_BUCKET_HEALTH = lambda: _g("influxdb.buckets.health", "health_scores")
+INFLUX_BUCKET_WORKORDERS = lambda: _g("influxdb.buckets.workorders", "work_orders")
+
+MQTT_BROKER = lambda: _g("mqtt.broker", "localhost")
+MQTT_PORT = lambda: _g("mqtt.port", 1883)
+MQTT_TOPIC = lambda: _g("mqtt.topic", "windfarm/+/gearbox/+")
+
+ALERT_LEVEL_1_DURATION = lambda: _g("alert.level1_duration", 600)
+ALERT_LEVEL_2_THRESHOLD = lambda: _g("alert.level2_threshold", 60.0)
+ALERT_LEVEL_3_MOISTURE_PPM = lambda: _g("alert.level3_moisture_ppm", 500.0)
+
+REDIS_URL = lambda: _g("redis.url", "redis://localhost:6379/0")
+REDIS_CH_SENSOR = lambda: _g("redis.channels.sensor_data", "wind:sensor_data")
+REDIS_CH_HEALTH = lambda: _g("redis.channels.health_events", "wind:health_events")
+REDIS_CH_ALERT = lambda: _g("redis.channels.alert_events", "wind:alert_events")
+
+SMTP_HOST = lambda: _g("smtp.host", "smtp.example.com")
+SMTP_PORT = lambda: _g("smtp.port", 587)
+SMTP_USER = lambda: _g("smtp.user", "")
+SMTP_PASSWORD = lambda: _g("smtp.password", "")
+SMTP_FROM = lambda: _g("smtp.from", "")
+SMTP_TO = lambda: _g("smtp.to", [])
+
+NUM_TURBINES = lambda: _g("num_turbines", 80)

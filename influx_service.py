@@ -1,6 +1,5 @@
 import influxdb_client
 from influxdb_client.client.write_api import SYNCHRONOUS
-from influxdb_client.client.query_api import QueryApi
 from datetime import datetime, timedelta
 import config
 
@@ -13,9 +12,9 @@ def get_client():
     global _client
     if _client is None:
         _client = influxdb_client.InfluxDBClient(
-            url=config.INFLUX_URL,
-            token=config.INFLUX_TOKEN,
-            org=config.INFLUX_ORG,
+            url=config.INFLUX_URL(),
+            token=config.INFLUX_TOKEN(),
+            org=config.INFLUX_ORG(),
         )
     return _client
 
@@ -49,7 +48,7 @@ def write_sensor_data(reading: dict):
         point = point.time(reading["timestamp"])
     else:
         point = point.time(datetime.utcnow())
-    get_write_api().write(bucket=config.INFLUX_BUCKET_SENSOR, record=point)
+    get_write_api().write(bucket=config.INFLUX_BUCKET_SENSOR(), record=point)
 
 
 def write_health_score(turbine_id: str, score: float, ferrous_contrib: float, acid_contrib: float):
@@ -61,7 +60,7 @@ def write_health_score(turbine_id: str, score: float, ferrous_contrib: float, ac
         .field("acid_contribution", acid_contrib)
         .time(datetime.utcnow())
     )
-    get_write_api().write(bucket=config.INFLUX_BUCKET_HEALTH, record=point)
+    get_write_api().write(bucket=config.INFLUX_BUCKET_HEALTH(), record=point)
 
 
 def write_alert(turbine_id: str, level: int, alert_type: str, message: str, parameter: str, value: float, threshold: float):
@@ -76,7 +75,7 @@ def write_alert(turbine_id: str, level: int, alert_type: str, message: str, para
         .field("threshold", threshold)
         .time(datetime.utcnow())
     )
-    get_write_api().write(bucket=config.INFLUX_BUCKET_ALERTS, record=point)
+    get_write_api().write(bucket=config.INFLUX_BUCKET_ALERTS(), record=point)
 
 
 def write_work_order(turbine_id: str, order_id: str, health_score: float, reason: str, spare_parts: list, priority: str):
@@ -91,7 +90,7 @@ def write_work_order(turbine_id: str, order_id: str, health_score: float, reason
         .field("spare_parts", ",".join(spare_parts))
         .time(datetime.utcnow())
     )
-    get_write_api().write(bucket=config.INFLUX_BUCKET_WORKORDERS, record=point)
+    get_write_api().write(bucket=config.INFLUX_BUCKET_WORKORDERS(), record=point)
 
 
 def query_sensor_history(turbine_id: str, days: int = 7) -> list:
@@ -101,8 +100,8 @@ def query_sensor_history(turbine_id: str, days: int = 7) -> list:
       |> filter(fn: (r) => r["_measurement"] == "gearbox_sensor")
       |> filter(fn: (r) => r["turbine_id"] == "{}")
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
-    '''.format(config.INFLUX_BUCKET_SENSOR, days, turbine_id)
-    tables = get_query_api().query(query, org=config.INFLUX_ORG)
+    '''.format(config.INFLUX_BUCKET_SENSOR(), days, turbine_id)
+    tables = get_query_api().query(query, org=config.INFLUX_ORG())
     results = []
     for table in tables:
         for record in table.records:
@@ -124,8 +123,8 @@ def query_health_history(turbine_id: str, days: int = 7) -> list:
       |> filter(fn: (r) => r["_measurement"] == "health_score")
       |> filter(fn: (r) => r["turbine_id"] == "{}")
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
-    '''.format(config.INFLUX_BUCKET_HEALTH, days, turbine_id)
-    tables = get_query_api().query(query, org=config.INFLUX_ORG)
+    '''.format(config.INFLUX_BUCKET_HEALTH(), days, turbine_id)
+    tables = get_query_api().query(query, org=config.INFLUX_ORG())
     results = []
     for table in tables:
         for record in table.records:
@@ -145,8 +144,8 @@ def query_latest_health_scores() -> dict:
       |> filter(fn: (r) => r["_measurement"] == "health_score")
       |> filter(fn: (r) => r["_field"] == "score")
       |> last()
-    '''.format(config.INFLUX_BUCKET_HEALTH)
-    tables = get_query_api().query(query, org=config.INFLUX_ORG)
+    '''.format(config.INFLUX_BUCKET_HEALTH())
+    tables = get_query_api().query(query, org=config.INFLUX_ORG())
     scores = {}
     for table in tables:
         for record in table.records:
@@ -163,8 +162,8 @@ def query_latest_sensor_readings() -> dict:
       |> pivot(rowKey:["_time","turbine_id"], columnKey: ["_field"], valueColumn: "_value")
       |> group(columns: ["turbine_id"])
       |> last()
-    '''.format(config.INFLUX_BUCKET_SENSOR)
-    tables = get_query_api().query(query, org=config.INFLUX_ORG)
+    '''.format(config.INFLUX_BUCKET_SENSOR())
+    tables = get_query_api().query(query, org=config.INFLUX_ORG())
     readings = {}
     for table in tables:
         for record in table.records:
@@ -187,8 +186,8 @@ def query_work_orders(status: str = "pending") -> list:
       |> filter(fn: (r) => r["_measurement"] == "work_order")
       |> filter(fn: (r) => r["status"] == "{}")
       |> pivot(rowKey:["_time","turbine_id"], columnKey: ["_field"], valueColumn: "_value")
-    '''.format(config.INFLUX_BUCKET_WORKORDERS, status)
-    tables = get_query_api().query(query, org=config.INFLUX_ORG)
+    '''.format(config.INFLUX_BUCKET_WORKORDERS(), status)
+    tables = get_query_api().query(query, org=config.INFLUX_ORG())
     results = []
     for table in tables:
         for record in table.records:
@@ -211,8 +210,8 @@ def query_alerts_recent(hours: int = 24) -> list:
       |> range(start: -{}h)
       |> filter(fn: (r) => r["_measurement"] == "alert")
       |> pivot(rowKey:["_time","turbine_id"], columnKey: ["_field"], valueColumn: "_value")
-    '''.format(config.INFLUX_BUCKET_ALERTS, hours)
-    tables = get_query_api().query(query, org=config.INFLUX_ORG)
+    '''.format(config.INFLUX_BUCKET_ALERTS(), hours)
+    tables = get_query_api().query(query, org=config.INFLUX_ORG())
     results = []
     for table in tables:
         for record in table.records:

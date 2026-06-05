@@ -6,9 +6,9 @@ import uvicorn
 import asyncio
 import config
 import influx_service
-import health_model
-import alert_service
-import mqtt_service
+import health_evaluator
+import alarm_dispatcher
+import mqtt_gateway
 
 app = FastAPI(title="风力发电机齿轮箱润滑油在线监测与寿命预测系统")
 
@@ -23,12 +23,12 @@ async def index():
 @app.websocket("/ws/alerts")
 async def ws_alerts(websocket: WebSocket):
     await websocket.accept()
-    alert_service.register_ws(websocket)
+    alarm_dispatcher.register_ws(websocket)
     try:
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
-        alert_service.unregister_ws(websocket)
+        alarm_dispatcher.unregister_ws(websocket)
 
 
 @app.get("/api/turbines/status")
@@ -36,16 +36,18 @@ async def get_turbines_status():
     health_scores = influx_service.query_latest_health_scores()
     latest_readings = influx_service.query_latest_sensor_readings()
     turbines = []
-    for i in range(1, config.NUM_TURBINES + 1):
+    num = config.NUM_TURBINES()
+    for i in range(1, num + 1):
         tid = f"T{i:03d}"
         score = health_scores.get(tid, 100.0)
-        status = health_model.get_health_status(score)
+        status = health_evaluator.get_health_status(score)
         turbines.append({
             "turbine_id": tid,
             "health_score": round(score, 2),
             "status": status,
-            "color": health_model.get_health_color(score),
+            "color": health_evaluator.get_health_color(score),
             "last_reading": latest_readings.get(tid),
+            "model": config.get_turbine_model(tid),
         })
     return {"turbines": turbines, "total": len(turbines)}
 
@@ -78,13 +80,14 @@ async def get_work_orders(status: str = Query(default="pending")):
 async def get_health_heatmap():
     health_scores = influx_service.query_latest_health_scores()
     heatmap = []
-    for i in range(1, config.NUM_TURBINES + 1):
+    num = config.NUM_TURBINES()
+    for i in range(1, num + 1):
         tid = f"T{i:03d}"
         score = health_scores.get(tid, 100.0)
         heatmap.append({
             "turbine_id": tid,
             "score": round(score, 2),
-            "color": health_model.get_health_color(score),
+            "color": health_evaluator.get_health_color(score),
         })
     return {"heatmap": heatmap}
 
@@ -113,25 +116,42 @@ async def get_maintenance_plan():
                 "planned_date": planned_date,
                 "work_type": "预防性检查",
                 "priority": "高" if score < 60 else "中",
-                "spare_parts": health_model.SPARE_PARTS_MAP["general"],
+                "spare_parts": health_evaluator.SPARE_PARTS_MAP["general"],
             })
 
     plan.sort(key=lambda x: 0 if x["priority"] == "紧急" else (1 if x["priority"] == "高" else 2))
     return {"plan": plan, "month": now.strftime("%Y-%m")}
 
 
+@app.get("/api/turbine-models")
+async def get_turbine_models():
+    cfg = config.get_config()
+    return {
+        "models": list(cfg.get("turbine_models", {}).keys()),
+        "mapping": cfg.get("turbine_model_mapping", {}),
+    }
+
+
 @app.on_event("startup")
 async def startup_event():
     loop = asyncio.get_event_loop()
-    alert_service.init_email_aggregator(loop)
-    mqtt_service.start_mqtt(loop)
-    print("Application started - MQTT subscriber active")
+    config.get_config()
+
+    alarm_dispatcher.init_email_aggregator(loop)
+
+    await mqtt_gateway.start(loop)
+    await health_evaluator.start(loop)
+    await alarm_dispatcher.start(loop)
+
+    print("[main] Application started - all modules active")
 
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    mqtt_service.stop_mqtt()
-    print("Application stopped")
+    await mqtt_gateway.stop()
+    await health_evaluator.stop()
+    await alarm_dispatcher.stop()
+    print("[main] Application stopped")
 
 
 if __name__ == "__main__":
