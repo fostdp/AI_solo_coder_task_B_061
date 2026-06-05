@@ -24,6 +24,56 @@ _health_task: asyncio.Task = None
 _sensor_task: asyncio.Task = None
 
 
+_EMAIL_QUEUE_KEY = "wind:email_queue"
+_EMAIL_QUEUE_PROCESSING_KEY = "wind:email_queue_processing"
+_email_queue_task: asyncio.Task = None
+_MAX_RETRIES = 3
+
+
+class EmailQueue:
+    def __init__(self):
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def set_loop(self, loop: asyncio.AbstractEventLoop):
+        self._loop = loop
+
+    async def enqueue(self, subject: str, body: str):
+        if _redis_client is None:
+            _send_email_raw(subject, body)
+            return
+        payload = json.dumps({
+            "subject": subject,
+            "body": body,
+            "retries": 0,
+            "created_at": datetime.utcnow().isoformat(),
+        })
+        await _redis_client.rpush(_EMAIL_QUEUE_KEY, payload)
+
+    async def process_queue(self):
+        while True:
+            try:
+                payload_str = await _redis_client.blpop(_EMAIL_QUEUE_KEY, timeout=5)
+                if payload_str is None:
+                    continue
+                _, raw = payload_str
+                item = json.loads(raw)
+                success = _send_email_raw(item["subject"], item["body"])
+                if not success and item.get("retries", 0) < _MAX_RETRIES:
+                    item["retries"] = item.get("retries", 0) + 1
+                    await _redis_client.rpush(_EMAIL_QUEUE_KEY, json.dumps(item))
+                    print(f"[alarm_dispatcher] Email queued for retry ({item['retries']}/{_MAX_RETRIES}): {item['subject']}")
+                elif not success:
+                    print(f"[alarm_dispatcher] Email permanently failed after {_MAX_RETRIES} retries: {item['subject']}")
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                print(f"[alarm_dispatcher] Email queue error: {e}")
+                await asyncio.sleep(1)
+
+
+_email_queue = EmailQueue()
+
+
 class EmailAggregator:
     def __init__(self):
         self._pending: dict[str, list[dict]] = defaultdict(list)
@@ -68,7 +118,12 @@ class EmailAggregator:
         body_parts.append("</table>")
         if len(entries) > 50:
             body_parts.append(f"<p>... 仅显示前50条，共{len(entries)}条</p>")
-        _send_email_raw(subject, "".join(body_parts))
+        if self._loop and self._loop.is_running():
+            asyncio.run_coroutine_threadsafe(
+                _email_queue.enqueue(subject, "".join(body_parts)), self._loop
+            )
+        else:
+            _send_email_raw(subject, "".join(body_parts))
 
 
 _email_aggregator = EmailAggregator()
@@ -98,7 +153,7 @@ async def broadcast_alert(alert_data: dict):
         await _redis_client.publish(channel, json.dumps(alert_data))
 
 
-def _send_email_raw(subject: str, body: str):
+def _send_email_raw(subject: str, body: str) -> bool:
     try:
         msg = MIMEMultipart()
         msg["From"] = config.SMTP_FROM()
@@ -109,12 +164,15 @@ def _send_email_raw(subject: str, body: str):
             server.starttls()
             server.login(config.SMTP_USER(), config.SMTP_PASSWORD())
             server.sendmail(config.SMTP_FROM(), config.SMTP_TO(), msg.as_string())
+        return True
     except Exception as e:
         print(f"[alarm_dispatcher] Email send failed: {e}")
+        return False
 
 
 def init_email_aggregator(loop: asyncio.AbstractEventLoop):
     _email_aggregator.set_loop(loop)
+    _email_queue.set_loop(loop)
 
 
 async def _process_sensor_reading(reading: dict):
@@ -317,19 +375,20 @@ async def _health_listener():
 
 
 async def start(loop: asyncio.AbstractEventLoop):
-    global _redis_client, _sensor_pubsub, _health_pubsub, _sensor_task, _health_task
+    global _redis_client, _sensor_pubsub, _health_pubsub, _sensor_task, _health_task, _email_queue_task
     _redis_client = aioredis.from_url(config.REDIS_URL(), decode_responses=True)
     _sensor_pubsub = _redis_client.pubsub()
     _health_pubsub = _redis_client.pubsub()
 
     _sensor_task = loop.create_task(_sensor_listener())
     _health_task = loop.create_task(_health_listener())
-    print("[alarm_dispatcher] Started")
+    _email_queue_task = loop.create_task(_email_queue.process_queue())
+    print("[alarm_dispatcher] Started (email queue active)")
 
 
 async def stop():
-    global _redis_client, _sensor_pubsub, _health_pubsub, _sensor_task, _health_task
-    for task in [_sensor_task, _health_task]:
+    global _redis_client, _sensor_pubsub, _health_pubsub, _sensor_task, _health_task, _email_queue_task
+    for task in [_sensor_task, _health_task, _email_queue_task]:
         if task:
             task.cancel()
             try:

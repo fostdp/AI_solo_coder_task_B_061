@@ -1,0 +1,9 @@
+logging:
+  level: info
+
+storage:
+  retention-check:
+    interval: 1h
+
+query:
+  memory-bytes: 536870912

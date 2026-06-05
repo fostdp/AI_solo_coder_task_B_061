@@ -62,23 +62,23 @@ def _g(key: str, default=None):
     return val
 
 
-INFLUX_URL = lambda: _g("influxdb.url", "http://localhost:8086")
-INFLUX_TOKEN = lambda: _g("influxdb.token", "")
-INFLUX_ORG = lambda: _g("influxdb.org", "wind-farm")
+INFLUX_URL = lambda: os.environ.get("INFLUXDB_URL", _g("influxdb.url", "http://localhost:8086"))
+INFLUX_TOKEN = lambda: os.environ.get("INFLUXDB_TOKEN", _g("influxdb.token", ""))
+INFLUX_ORG = lambda: os.environ.get("INFLUXDB_ORG", _g("influxdb.org", "wind-farm"))
 INFLUX_BUCKET_SENSOR = lambda: _g("influxdb.buckets.sensor", "sensor_data")
 INFLUX_BUCKET_ALERTS = lambda: _g("influxdb.buckets.alerts", "alerts")
 INFLUX_BUCKET_HEALTH = lambda: _g("influxdb.buckets.health", "health_scores")
 INFLUX_BUCKET_WORKORDERS = lambda: _g("influxdb.buckets.workorders", "work_orders")
 
-MQTT_BROKER = lambda: _g("mqtt.broker", "localhost")
-MQTT_PORT = lambda: _g("mqtt.port", 1883)
+MQTT_BROKER = lambda: os.environ.get("MQTT_HOST", _g("mqtt.broker", "localhost"))
+MQTT_PORT = lambda: int(os.environ.get("MQTT_PORT", _g("mqtt.port", 1883)))
 MQTT_TOPIC = lambda: _g("mqtt.topic", "windfarm/+/gearbox/+")
 
 ALERT_LEVEL_1_DURATION = lambda: _g("alert.level1_duration", 600)
 ALERT_LEVEL_2_THRESHOLD = lambda: _g("alert.level2_threshold", 60.0)
 ALERT_LEVEL_3_MOISTURE_PPM = lambda: _g("alert.level3_moisture_ppm", 500.0)
 
-REDIS_URL = lambda: _g("redis.url", "redis://localhost:6379/0")
+REDIS_URL = lambda: os.environ.get("REDIS_URL", _g("redis.url", "redis://localhost:6379/0"))
 REDIS_CH_SENSOR = lambda: _g("redis.channels.sensor_data", "wind:sensor_data")
 REDIS_CH_HEALTH = lambda: _g("redis.channels.health_events", "wind:health_events")
 REDIS_CH_ALERT = lambda: _g("redis.channels.alert_events", "wind:alert_events")

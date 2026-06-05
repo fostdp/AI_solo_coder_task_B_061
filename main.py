@@ -1,6 +1,8 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
 from datetime import datetime, timedelta
 import uvicorn
 import asyncio
@@ -10,7 +12,26 @@ import health_evaluator
 import alarm_dispatcher
 import mqtt_gateway
 
+
+class CacheControlMiddleware(BaseHTTPMiddleware):
+    CACHEABLE = {".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".woff2", ".ico"}
+
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        path = request.url.path.lower()
+        if any(path.endswith(ext) for ext in self.CACHEABLE):
+            response.headers["Cache-Control"] = "public, max-age=86400, immutable"
+        elif path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return response
+
+
 app = FastAPI(title="风力发电机齿轮箱润滑油在线监测与寿命预测系统")
+
+app.add_middleware(CacheControlMiddleware)
+
+from starlette.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 

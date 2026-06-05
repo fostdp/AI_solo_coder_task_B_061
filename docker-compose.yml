@@ -1,0 +1,108 @@
+version: "3.8"
+
+services:
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: wind-influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: admin123456
+      DOCKER_INFLUXDB_INIT_ORG: wind-farm
+      DOCKER_INFLUXDB_INIT_BUCKET: sensor_data
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: wind-monitor-admin-token
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+      - ./influxdb/config.yml:/etc/influxdb2/config.yml:ro
+      - ./influxdb/init-scripts:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - wind-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: wind-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - wind-net
+
+  mosquitto:
+    image: eclipse-mosquitto:2-openssl
+    container_name: wind-mosquitto
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    networks:
+      - wind-net
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wind-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - INFLUXDB_URL=http://influxdb:8086
+      - INFLUXDB_TOKEN=wind-monitor-admin-token
+      - INFLUXDB_ORG=wind-farm
+      - REDIS_URL=redis://redis:6379/0
+      - MQTT_HOST=mosquitto
+    depends_on:
+      influxdb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    volumes:
+      - ./health_config.yaml:/app/health_config.yaml:ro
+      - backend-logs:/app/logs
+    networks:
+      - wind-net
+    restart: unless-stopped
+
+  simulator:
+    build:
+      context: .
+      dockerfile: Dockerfile.simulator
+    container_name: wind-simulator
+    environment:
+      - MQTT_HOST=mosquitto
+      - MQTT_PORT=1883
+      - NUM_TURBINES=80
+      - SENSORS_PER_TURBINE=10
+      - REPORT_INTERVAL=30
+      - SPEED=10
+      - ANOMALY_TURBINES=T001,T002,T003,T004,T005
+      - ANOMALY_TYPE=mixed
+    depends_on:
+      - mosquitto
+    networks:
+      - wind-net
+    restart: unless-stopped
+
+volumes:
+  influxdb-data:
+  redis-data:
+  backend-logs:
+
+networks:
+  wind-net:
+    driver: bridge

@@ -1,0 +1,17 @@
+FROM python:3.12-slim AS builder
+
+WORKDIR /build
+COPY requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install paho-mqtt==1.6.1
+
+FROM python:3.12-slim
+COPY --from=builder /install /usr/local
+WORKDIR /app
+COPY simulator.py .
+
+CMD ["python", "simulator.py", \
+     "--broker", "mosquitto", \
+     "--port", "1883", \
+     "--turbines", "80", \
+     "--interval", "30", \
+     "--speed", "10"]
