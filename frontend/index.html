@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>风力发电机齿轮箱润滑油在线监测系统</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>风力发电机齿轮箱润滑油在线监测与寿命预测系统</h1>
+            <div class="header-stats">
+                <div class="stat-item">
+                    <span class="stat-label">风机总数</span>
+                    <span class="stat-value" id="totalFans">80</span>
+                </div>
+                <div class="stat-item healthy">
+                    <span class="stat-label">健康</span>
+                    <span class="stat-value" id="healthyFans">0</span>
+                </div>
+                <div class="stat-item warning">
+                    <span class="stat-label">预警</span>
+                    <span class="stat-value" id="warningFans">0</span>
+                </div>
+                <div class="stat-item critical">
+                    <span class="stat-label">异常</span>
+                    <span class="stat-value" id="criticalFans">0</span>
+                </div>
+                <div class="stat-item alerts">
+                    <span class="stat-label">活跃告警</span>
+                    <span class="stat-value" id="activeAlerts">0</span>
+                </div>
+            </div>
+        </header>
+
+        <div class="main-content">
+            <nav class="sidebar">
+                <button class="nav-btn active" data-view="layout">风场布局</button>
+                <button class="nav-btn" data-view="heatmap">健康热力图</button>
+                <button class="nav-btn" data-view="maintenance">维护计划</button>
+                <button class="nav-btn" data-view="alerts">告警中心</button>
+            </nav>
+
+            <div class="content-area">
+                <div class="view-container active" id="layoutView">
+                    <div class="view-header">
+                        <h2>风场布局图</h2>
+                        <div class="legend">
+                            <span class="legend-item"><span class="color-dot healthy"></span> 健康(>80%)</span>
+                            <span class="legend-item"><span class="color-dot warning"></span> 预警(50%-80%)</span>
+                            <span class="legend-item"><span class="color-dot critical"></span> 异常(<50%)</span>
+                        </div>
+                    </div>
+                    <div class="canvas-container">
+                        <canvas id="layoutCanvas"></canvas>
+                    </div>
+                </div>
+
+                <div class="view-container" id="heatmapView">
+                    <div class="view-header">
+                        <h2>健康度热力图</h2>
+                        <div class="heatmap-legend">
+                            <canvas id="heatmapLegend"></canvas>
+                        </div>
+                    </div>
+                    <div class="canvas-container">
+                        <canvas id="heatmapCanvas"></canvas>
+                    </div>
+                </div>
+
+                <div class="view-container" id="maintenanceView">
+                    <div class="view-header">
+                        <h2>当月维护计划</h2>
+                    </div>
+                    <div class="maintenance-list" id="maintenanceList">
+                        <div class="loading">加载中...</div>
+                    </div>
+                </div>
+
+                <div class="view-container" id="alertsView">
+                    <div class="view-header">
+                        <h2>告警中心</h2>
+                    </div>
+                    <div class="alerts-list" id="alertsList">
+                        <div class="loading">加载中...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="fanModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="modalFanId">风机详情</h3>
+                <button class="close-btn" onclick="closeModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="fan-overview">
+                    <div class="health-gauge">
+                        <canvas id="healthGauge"></canvas>
+                        <div class="health-score" id="healthScore">--</div>
+                    </div>
+                    <div class="fan-info">
+                        <p><strong>健康状态:</strong> <span id="healthStatus">--</span></p>
+                        <p><strong>最后更新:</strong> <span id="lastUpdate">--</span></p>
+                    </div>
+                </div>
+                
+                <div class="charts-container">
+                    <div class="chart-section">
+                        <h4>油液参数趋势 (近7天)</h4>
+                        <canvas id="trendChart"></canvas>
+                    </div>
+                    <div class="chart-section">
+                        <h4>健康度变化轨迹</h4>
+                        <canvas id="healthChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="current-values">
+                    <h4>当前参数值</h4>
+                    <div class="values-grid" id="currentValues"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script src="js/api.js"></script>
+    <script src="js/windfarm_map.js"></script>
+    <script src="js/turbine_detail.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>

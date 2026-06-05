@@ -1,0 +1,208 @@
+version: "3.8"
+
+services:
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: windfarm-influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: admin123456
+      DOCKER_INFLUXDB_INIT_ORG: wind-farm
+      DOCKER_INFLUXDB_INIT_BUCKET: gearbox-data
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: my-super-secret-admin-token
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+      - ./scripts/influxdb_init.py:/docker-entrypoint-initdb.d/init.py
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - windfarm-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: windfarm-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - windfarm-net
+
+  mqtt-broker:
+    image: eclipse-mosquitto:2-openssl
+    container_name: windfarm-mqtt
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf
+    restart: unless-stopped
+    networks:
+      - windfarm-net
+
+  influxdb-init:
+    image: python:3.11-slim
+    container_name: windfarm-influxdb-init
+    depends_on:
+      influxdb:
+        condition: service_healthy
+    environment:
+      INFLUXDB_URL: http://influxdb:8086
+      INFLUXDB_TOKEN: my-super-secret-admin-token
+      INFLUXDB_ORG: wind-farm
+      INFLUXDB_BUCKET: gearbox-data
+    volumes:
+      - ./scripts:/app/scripts
+      - ./config:/app/config
+    command: >
+      bash -c "pip install influxdb-client pyyaml && python /app/scripts/influxdb_init.py"
+    networks:
+      - windfarm-net
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: windfarm-api
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      influxdb:
+        condition: service_healthy
+    environment:
+      INFLUXDB_URL: http://influxdb:8086
+      INFLUXDB_TOKEN: my-super-secret-admin-token
+      INFLUXDB_ORG: wind-farm
+      INFLUXDB_BUCKET: gearbox-data
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MQTT_BROKER: mqtt-broker
+      MQTT_PORT: 1883
+      SMTP_SERVER: ${SMTP_SERVER:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      ALERT_EMAIL_RECIPIENTS: ${ALERT_EMAIL_RECIPIENTS:-ops@windfarm.com}
+    volumes:
+      - ./config:/app/config
+    restart: unless-stopped
+    networks:
+      - windfarm-net
+
+  health-evaluator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: windfarm-health-evaluator
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      INFLUXDB_URL: http://influxdb:8086
+      INFLUXDB_TOKEN: my-super-secret-admin-token
+      INFLUXDB_ORG: wind-farm
+    entrypoint: ["python", "backend/health_evaluator.py"]
+    volumes:
+      - ./config:/app/config
+    restart: unless-stopped
+    networks:
+      - windfarm-net
+
+  alarm-dispatcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: windfarm-alarm-dispatcher
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      SMTP_SERVER: ${SMTP_SERVER:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      ALERT_EMAIL_RECIPIENTS: ${ALERT_EMAIL_RECIPIENTS:-ops@windfarm.com}
+    entrypoint: ["python", "backend/alarm_dispatcher.py"]
+    volumes:
+      - ./config:/app/config
+    restart: unless-stopped
+    networks:
+      - windfarm-net
+
+  mqtt-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: windfarm-mqtt-gateway
+    depends_on:
+      redis:
+        condition: service_healthy
+      mqtt-broker:
+        condition: service_started
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MQTT_BROKER: mqtt-broker
+      MQTT_PORT: 1883
+    entrypoint: ["python", "backend/mqtt_gateway.py"]
+    volumes:
+      - ./config:/app/config
+    restart: unless-stopped
+    networks:
+      - windfarm-net
+
+  simulator:
+    build:
+      context: .
+      dockerfile: Dockerfile.simulator
+    container_name: windfarm-simulator
+    depends_on:
+      mqtt-broker:
+        condition: service_started
+    environment:
+      MQTT_BROKER: mqtt-broker
+      MQTT_PORT: 1883
+    volumes:
+      - ./config/simulator.yaml:/app/simulator.yaml
+    command: ["python", "mqtt_simulator.py", "--config", "/app/simulator.yaml"]
+    restart: unless-stopped
+    networks:
+      - windfarm-net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: windfarm-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+    networks:
+      - windfarm-net
+
+volumes:
+  influxdb-data:
+  redis-data:
+
+networks:
+  windfarm-net:
+    driver: bridge

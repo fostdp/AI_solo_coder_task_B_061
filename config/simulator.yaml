@@ -1,0 +1,53 @@
+fan_count: 80
+sensor_count: 10
+report_interval: 30
+degradation_rate: 0.0001
+mqtt_broker: "mqtt-broker"
+mqtt_port: 1883
+
+base_values:
+  temperature:
+    base: 55
+    range: 10
+  moisture:
+    base: 150
+    range: 50
+  ferrous_particles:
+    base: 20
+    range: 10
+  viscosity:
+    base: 320
+    range: 15
+  acid_value:
+    base: 0.8
+    range: 0.2
+
+anomaly_profiles:
+  - fan_ids: ["FAN-075", "FAN-076", "FAN-077"]
+    probability: 0.15
+    start_time: 60
+    duration: 600
+    params:
+      ferrous_particles:
+        mode: spike
+        factor: 3.5
+      moisture:
+        mode: drift
+        rate: 0.005
+
+  - fan_ids: ["FAN-060"]
+    probability: 0.2
+    start_time: 120
+    duration: 300
+    params:
+      moisture:
+        mode: fixed
+        value: 550
+
+  - fan_ids: ["ALL"]
+    probability: 0.02
+    start_time: 0
+    params:
+      temperature:
+        mode: noise
+        noise: 0.15
