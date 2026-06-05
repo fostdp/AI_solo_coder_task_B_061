@@ -1,0 +1,137 @@
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from datetime import datetime, timedelta
+import uvicorn
+import asyncio
+import config
+import influx_service
+import health_model
+import alert_service
+import mqtt_service
+
+app = FastAPI(title="风力发电机齿轮箱润滑油在线监测与寿命预测系统")
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+@app.get("/")
+async def index():
+    return FileResponse("static/index.html")
+
+
+@app.websocket("/ws/alerts")
+async def ws_alerts(websocket: WebSocket):
+    await websocket.accept()
+    alert_service.register_ws(websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        alert_service.unregister_ws(websocket)
+
+
+@app.get("/api/turbines/status")
+async def get_turbines_status():
+    health_scores = influx_service.query_latest_health_scores()
+    latest_readings = influx_service.query_latest_sensor_readings()
+    turbines = []
+    for i in range(1, config.NUM_TURBINES + 1):
+        tid = f"T{i:03d}"
+        score = health_scores.get(tid, 100.0)
+        status = health_model.get_health_status(score)
+        turbines.append({
+            "turbine_id": tid,
+            "health_score": round(score, 2),
+            "status": status,
+            "color": health_model.get_health_color(score),
+            "last_reading": latest_readings.get(tid),
+        })
+    return {"turbines": turbines, "total": len(turbines)}
+
+
+@app.get("/api/turbines/{turbine_id}/sensor-history")
+async def get_sensor_history(turbine_id: str, days: int = Query(default=7, ge=1, le=30)):
+    data = influx_service.query_sensor_history(turbine_id, days)
+    return {"turbine_id": turbine_id, "days": days, "data": data}
+
+
+@app.get("/api/turbines/{turbine_id}/health-history")
+async def get_health_history(turbine_id: str, days: int = Query(default=7, ge=1, le=30)):
+    data = influx_service.query_health_history(turbine_id, days)
+    return {"turbine_id": turbine_id, "days": days, "data": data}
+
+
+@app.get("/api/alerts")
+async def get_alerts(hours: int = Query(default=24, ge=1, le=168)):
+    data = influx_service.query_alerts_recent(hours)
+    return {"alerts": data}
+
+
+@app.get("/api/work-orders")
+async def get_work_orders(status: str = Query(default="pending")):
+    data = influx_service.query_work_orders(status)
+    return {"work_orders": data}
+
+
+@app.get("/api/health-heatmap")
+async def get_health_heatmap():
+    health_scores = influx_service.query_latest_health_scores()
+    heatmap = []
+    for i in range(1, config.NUM_TURBINES + 1):
+        tid = f"T{i:03d}"
+        score = health_scores.get(tid, 100.0)
+        heatmap.append({
+            "turbine_id": tid,
+            "score": round(score, 2),
+            "color": health_model.get_health_color(score),
+        })
+    return {"heatmap": heatmap}
+
+
+@app.get("/api/maintenance-plan")
+async def get_maintenance_plan():
+    work_orders = influx_service.query_work_orders("pending")
+    plan = []
+    now = datetime.utcnow()
+    for idx, wo in enumerate(work_orders):
+        planned_date = (now + timedelta(days=idx + 1)).strftime("%Y-%m-%d")
+        plan.append({
+            "turbine_id": wo["turbine_id"],
+            "planned_date": planned_date,
+            "work_type": "齿轮箱维护",
+            "priority": wo.get("priority", "中"),
+            "spare_parts": wo.get("spare_parts", []),
+        })
+
+    low_score_turbines = influx_service.query_latest_health_scores()
+    for tid, score in low_score_turbines.items():
+        if score < 80 and not any(p["turbine_id"] == tid for p in plan):
+            planned_date = (now + timedelta(days=len(plan) + 1)).strftime("%Y-%m-%d")
+            plan.append({
+                "turbine_id": tid,
+                "planned_date": planned_date,
+                "work_type": "预防性检查",
+                "priority": "高" if score < 60 else "中",
+                "spare_parts": health_model.SPARE_PARTS_MAP["general"],
+            })
+
+    plan.sort(key=lambda x: 0 if x["priority"] == "紧急" else (1 if x["priority"] == "高" else 2))
+    return {"plan": plan, "month": now.strftime("%Y-%m")}
+
+
+@app.on_event("startup")
+async def startup_event():
+    loop = asyncio.get_event_loop()
+    mqtt_service.start_mqtt(loop)
+    print("Application started - MQTT subscriber active")
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    mqtt_service.stop_mqtt()
+    print("Application stopped")
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000)

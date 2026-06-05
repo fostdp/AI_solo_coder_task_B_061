@@ -1,9 +1,5 @@
 fastapi==0.104.1
 uvicorn[standard]==0.24.0
-influxdb-client==1.37.0
+influxdb-client==1.38.0
 paho-mqtt==1.6.1
-python-dotenv==1.0.0
-numpy==1.26.2
-websockets==12.0
-PyYAML==6.0.1
-redis==5.0.1
+pydantic==2.5.2
