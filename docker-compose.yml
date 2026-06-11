@@ -92,6 +92,7 @@ services:
       - SPEED=10
       - ANOMALY_TURBINES=T001,T002,T003,T004,T005
       - ANOMALY_TYPE=mixed
+      - VIBRATION_SENSORS=2
     depends_on:
       - mosquitto
     networks:

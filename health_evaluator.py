@@ -11,12 +11,17 @@ _windows: dict[str, dict] = {}
 
 _ferrous_windows: dict[str, deque] = {}
 _acid_windows: dict[str, deque] = {}
+_vibration_rms_windows: dict[str, deque] = {}
 _median_buffers_ferrous: dict[str, deque] = {}
 _median_buffers_acid: dict[str, deque] = {}
+_median_buffers_vibration: dict[str, deque] = {}
+_latest_vibration_scores: dict[str, float] = {}
 
 _redis_client: aioredis.Redis = None
 _pubsub: aioredis.client.PubSub = None
+_vib_pubsub: aioredis.client.PubSub = None
 _task: asyncio.Task = None
+_vib_task: asyncio.Task = None
 
 
 def _get_window(turbine_id: str, name: str, maxlen: int) -> deque:
@@ -62,8 +67,10 @@ def calculate_health_score(turbine_id: str, ferromagnetic_particles: float, acid
     if tid not in _ferrous_windows:
         _ferrous_windows[tid] = deque(maxlen=window_size)
         _acid_windows[tid] = deque(maxlen=window_size)
+        _vibration_rms_windows[tid] = deque(maxlen=window_size)
         _median_buffers_ferrous[tid] = deque(maxlen=median_buf_size)
         _median_buffers_acid[tid] = deque(maxlen=median_buf_size)
+        _median_buffers_vibration[tid] = deque(maxlen=median_buf_size)
 
     filtered_ferrous = _sigma_filter(ferromagnetic_particles, _ferrous_windows[tid], sigma_threshold)
     filtered_acid = _sigma_filter(acid_value, _acid_windows[tid], sigma_threshold)
@@ -80,17 +87,35 @@ def calculate_health_score(turbine_id: str, ferromagnetic_particles: float, acid
     ferrous_score = max(0, 100 - ferrous_rate * ferrous_coeff)
     acid_score = max(0, 100 - acid_rate * acid_coeff)
 
-    ferrous_contrib = ferrous_score * weight_ferrous
-    acid_contrib = acid_score * weight_acid
-    total_score = ferrous_contrib + acid_contrib
+    vib_score = _latest_vibration_scores.get(tid, 100.0)
+    has_vib = tid in _latest_vibration_scores
 
-    influx_service.write_health_score(tid, total_score, ferrous_contrib, acid_contrib)
+    if has_vib:
+        total_oil_weight = weight_ferrous + weight_acid
+        oil_weight_normalized = 0.7
+        vib_weight = 0.3
+        ferrous_norm = ferrous_score * (weight_ferrous / total_oil_weight) * oil_weight_normalized
+        acid_norm = acid_score * (weight_acid / total_oil_weight) * oil_weight_normalized
+        vib_contrib = vib_score * vib_weight
+        total_score = ferrous_norm + acid_norm + vib_contrib
+    else:
+        ferrous_contrib = ferrous_score * weight_ferrous
+        acid_contrib = acid_score * weight_acid
+        vib_contrib = 0.0
+        total_score = ferrous_contrib + acid_contrib
+
+    vibration_contrib = vib_contrib if has_vib else 0.0
+    influx_service.write_health_score(tid, total_score,
+                                       ferrous_score * (weight_ferrous / (weight_ferrous + weight_acid)) * (0.7 if has_vib else 1.0),
+                                       acid_score * (weight_acid / (weight_ferrous + weight_acid)) * (0.7 if has_vib else 1.0),
+                                       vibration_contrib)
 
     return {
         "turbine_id": tid,
         "score": round(total_score, 2),
-        "ferromagnetic_contribution": round(ferrous_contrib, 2),
-        "acid_contribution": round(acid_contrib, 2),
+        "ferromagnetic_contribution": round(ferrous_score * (weight_ferrous / (weight_ferrous + weight_acid)) * (0.7 if has_vib else 1.0), 2),
+        "acid_contribution": round(acid_score * (weight_acid / (weight_ferrous + weight_acid)) * (0.7 if has_vib else 1.0), 2),
+        "vibration_contribution": round(vibration_contrib, 2),
         "model": config.get_turbine_model(tid),
     }
 
@@ -206,24 +231,72 @@ async def _redis_listener():
         await _pubsub.unsubscribe(channel)
 
 
+async def _vibration_listener():
+    global _vib_pubsub
+    channel = config.REDIS_CH_VIBRATION()
+    await _vib_pubsub.subscribe(channel)
+    print(f"[health_evaluator] Subscribed to Redis channel: {channel}")
+    try:
+        async for message in _vib_pubsub.listen():
+            if message["type"] == "message":
+                try:
+                    reading = json.loads(message["data"])
+                    turbine_id = reading.get("turbine_id", "")
+                    vibration_rms = reading.get("vibration_rms", 0)
+                    bpfo_amp = reading.get("bpfo_amplitude", 0)
+                    bpfi_amp = reading.get("bpfi_amplitude", 0)
+
+                    rms_warning = config.VIBRATION_RMS_WARNING()
+                    rms_critical = config.VIBRATION_RMS_CRITICAL()
+
+                    if vibration_rms >= rms_critical:
+                        vib_score = max(0, 60 - (vibration_rms - rms_critical) * 10)
+                    elif vibration_rms >= rms_warning:
+                        vib_score = max(60, 100 - (vibration_rms - rms_warning) / (rms_critical - rms_warning) * 40)
+                    else:
+                        vib_score = 100.0
+
+                    fault_threshold = config.VIBRATION_FAULT_AMPLITUDE_THRESHOLD()
+                    if bpfo_amp > fault_threshold:
+                        vib_score -= min(20, bpfo_amp / fault_threshold * 10)
+                    if bpfi_amp > fault_threshold:
+                        vib_score -= min(15, bpfi_amp / fault_threshold * 8)
+
+                    vib_score = max(0, vib_score)
+                    _latest_vibration_scores[turbine_id] = vib_score
+
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    print(f"[health_evaluator] Vibration processing error: {e}")
+    except asyncio.CancelledError:
+        pass
+    finally:
+        await _vib_pubsub.unsubscribe(channel)
+
+
 async def start(loop: asyncio.AbstractEventLoop):
-    global _redis_client, _pubsub, _task
+    global _redis_client, _pubsub, _vib_pubsub, _task, _vib_task
     _redis_client = aioredis.from_url(config.REDIS_URL(), decode_responses=True)
     _pubsub = _redis_client.pubsub()
+    _vib_pubsub = _redis_client.pubsub()
     _task = loop.create_task(_redis_listener())
-    print("[health_evaluator] Started")
+    _vib_task = loop.create_task(_vibration_listener())
+    print("[health_evaluator] Started (oil + vibration)")
 
 
 async def stop():
-    global _redis_client, _pubsub, _task
-    if _task:
-        _task.cancel()
-        try:
-            await _task
-        except asyncio.CancelledError:
-            pass
-    if _pubsub:
-        await _pubsub.close()
+    global _redis_client, _pubsub, _vib_pubsub, _task, _vib_task
+    for t in [_task, _vib_task]:
+        if t:
+            t.cancel()
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+    for ps in [_pubsub, _vib_pubsub]:
+        if ps:
+            await ps.close()
     if _redis_client:
         await _redis_client.close()
         _redis_client = None

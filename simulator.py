@@ -56,6 +56,19 @@ class TurbineSimulator:
             setattr(self, f"base_{param}", random.uniform(lo, hi))
             setattr(self, param, getattr(self, f"base_{param}"))
 
+        self.base_vibration_rms = random.uniform(1.5, 3.5)
+        self.vibration_rms = self.base_vibration_rms
+        self.base_gear_mesh_amp = random.uniform(0.2, 0.8)
+        self.gear_mesh_amp = self.base_gear_mesh_amp
+        self.base_bpfo_amp = random.uniform(0.02, 0.15)
+        self.bpfo_amp = self.base_bpfo_amp
+        self.base_bpfi_amp = random.uniform(0.01, 0.10)
+        self.bpfi_amp = self.base_bpfi_amp
+        self.base_bsf_amp = random.uniform(0.01, 0.08)
+        self.bsf_amp = self.base_bsf_amp
+        self.base_ftf_amp = random.uniform(0.01, 0.05)
+        self.ftf_amp = self.base_ftf_amp
+
     def next_reading(self) -> dict:
         self.tick += 1
 
@@ -103,6 +116,57 @@ class TurbineSimulator:
             "acid_value": 0.005,
         }.get(param, 0.01)
 
+    def next_vibration_reading(self) -> dict:
+        vib_degradation = self.degradation_rate * self.tick * 0.005
+
+        self.vibration_rms = self.base_vibration_rms + vib_degradation * 2
+        self.vibration_rms += 0.3 * math.sin(self.tick * 0.007) + random.gauss(0, 0.2)
+        self.vibration_rms = max(0.5, self.vibration_rms)
+
+        self.gear_mesh_amp = self.base_gear_mesh_amp + vib_degradation * 0.5
+        self.gear_mesh_amp += 0.05 * math.sin(self.tick * 0.009) + random.gauss(0, 0.02)
+        self.gear_mesh_amp = max(0.05, self.gear_mesh_amp)
+
+        self.bpfo_amp = self.base_bpfo_amp + vib_degradation * 0.3
+        self.bpfo_amp += random.gauss(0, 0.01)
+        self.bpfo_amp = max(0.01, self.bpfo_amp)
+
+        self.bpfi_amp = self.base_bpfi_amp + vib_degradation * 0.2
+        self.bpfi_amp += random.gauss(0, 0.008)
+        self.bpfi_amp = max(0.005, self.bpfi_amp)
+
+        self.bsf_amp = self.base_bsf_amp + vib_degradation * 0.15
+        self.bsf_amp += random.gauss(0, 0.005)
+        self.bsf_amp = max(0.005, self.bsf_amp)
+
+        self.ftf_amp = self.base_ftf_amp + vib_degradation * 0.1
+        self.ftf_amp += random.gauss(0, 0.003)
+        self.ftf_amp = max(0.005, self.ftf_amp)
+
+        peak = self.vibration_rms * random.uniform(2.5, 4.0)
+        kurtosis = 3.0 + (self.vibration_rms - self.base_vibration_rms) * 0.5 + random.gauss(0, 0.3)
+        crest = peak / self.vibration_rms if self.vibration_rms > 0 else 3.0
+
+        if self.anomaly_type and self._anomaly_active:
+            self.vibration_rms *= random.uniform(1.3, 2.0)
+            self.gear_mesh_amp *= random.uniform(1.5, 3.0)
+            self.bpfo_amp *= random.uniform(2.0, 5.0)
+            self.bpfi_amp *= random.uniform(1.5, 3.0)
+            kurtosis *= random.uniform(1.5, 2.5)
+
+        return {
+            "vibration_rms": round(self.vibration_rms, 3),
+            "peak_amplitude": round(peak, 3),
+            "kurtosis": round(kurtosis, 3),
+            "crest_factor": round(crest, 3),
+            "dominant_frequency": round(random.uniform(280, 350), 1),
+            "gear_mesh_amplitude": round(self.gear_mesh_amp, 4),
+            "bpfo_amplitude": round(self.bpfo_amp, 4),
+            "bpfi_amplitude": round(self.bpfi_amp, 4),
+            "bsf_amplitude": round(self.bsf_amp, 4),
+            "ftf_amplitude": round(self.ftf_amp, 4),
+        }
+
 
 def main():
     parser = argparse.ArgumentParser(description="Wind Turbine MQTT Simulator")
@@ -124,6 +188,9 @@ def main():
                         choices=["", "ferrous_spike", "acid_rise", "moisture_surge",
                                  "viscosity_drop", "mixed"],
                         help="Type of anomaly to inject into anomaly turbines")
+    parser.add_argument("--vibration-sensors", type=int,
+                        default=int(os.environ.get("VIBRATION_SENSORS", "2")),
+                        help="Number of vibration sensors per turbine")
     args = parser.parse_args()
 
     anomaly_turbine_ids = set()
@@ -180,6 +247,20 @@ def main():
                     topic = f"windfarm/{sim.turbine_id}/gearbox/{sensor_id}"
                     payload = json.dumps(sensor_reading)
                     client.publish(topic, payload, qos=1)
+
+                vib_reading = sim.next_vibration_reading()
+                for vib_num in range(1, args.vibration_sensors + 1):
+                    vib_id = f"V{vib_num:02d}"
+                    vib_data = vib_reading.copy()
+                    vib_data["sensor_id"] = vib_id
+                    for key in vib_data:
+                        if isinstance(vib_data[key], float):
+                            noise = random.gauss(0, abs(vib_data[key]) * 0.02)
+                            vib_data[key] = round(vib_data[key] + noise, 4)
+
+                    vib_topic = f"windfarm/{sim.turbine_id}/vibration/{vib_id}"
+                    vib_payload = json.dumps(vib_data)
+                    client.publish(vib_topic, vib_payload, qos=1)
 
                 if sim.anomaly_type or sim.degradation_rate > 0.3:
                     flag = "⚠" if sim.anomaly_type else " "

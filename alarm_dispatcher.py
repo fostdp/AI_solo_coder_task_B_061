@@ -10,23 +10,23 @@ import redis.asyncio as aioredis
 import config
 import influx_service
 import health_evaluator
+import spare_parts_linker
 
-_threshold_exceed_start: dict[str, dict[str, datetime]] = defaultdict(dict)
-_moisture_history: dict[str, list[float]] = defaultdict(list)
-_active_alerts: dict[str, dict] = {}
+_THRESHOLD_EXCEED_START: dict[str, dict[str, datetime]] = defaultdict(dict)
+_MOISTURE_HISTORY: dict[str, list[float]] = defaultdict(list)
+_ACTIVE_ALERTS: dict[str, dict] = {}
 
-_ws_connections: list = []
+_WS_CONNECTIONS: list = []
 
-_redis_client: aioredis.Redis = None
-_health_pubsub: aioredis.client.PubSub = None
-_sensor_pubsub: aioredis.client.PubSub = None
-_health_task: asyncio.Task = None
-_sensor_task: asyncio.Task = None
-
+_REDIS_CLIENT: aioredis.Redis = None
+_HEALTH_PUBSUB: aioredis.client.PubSub = None
+_SENSOR_PUBSUB: aioredis.client.PubSub = None
+_HEALTH_TASK: asyncio.Task = None
+_SENSOR_TASK: asyncio.Task = None
 
 _EMAIL_QUEUE_KEY = "wind:email_queue"
 _EMAIL_QUEUE_PROCESSING_KEY = "wind:email_queue_processing"
-_email_queue_task: asyncio.Task = None
+_EMAIL_QUEUE_TASK: asyncio.Task = None
 _MAX_RETRIES = 3
 
 
@@ -38,7 +38,7 @@ class EmailQueue:
         self._loop = loop
 
     async def enqueue(self, subject: str, body: str):
-        if _redis_client is None:
+        if _REDIS_CLIENT is None:
             _send_email_raw(subject, body)
             return
         payload = json.dumps({
@@ -47,12 +47,12 @@ class EmailQueue:
             "retries": 0,
             "created_at": datetime.utcnow().isoformat(),
         })
-        await _redis_client.rpush(_EMAIL_QUEUE_KEY, payload)
+        await _REDIS_CLIENT.rpush(_EMAIL_QUEUE_KEY, payload)
 
     async def process_queue(self):
         while True:
             try:
-                payload_str = await _redis_client.blpop(_EMAIL_QUEUE_KEY, timeout=5)
+                payload_str = await _REDIS_CLIENT.blpop(_EMAIL_QUEUE_KEY, timeout=5)
                 if payload_str is None:
                     continue
                 _, raw = payload_str
@@ -60,7 +60,7 @@ class EmailQueue:
                 success = _send_email_raw(item["subject"], item["body"])
                 if not success and item.get("retries", 0) < _MAX_RETRIES:
                     item["retries"] = item.get("retries", 0) + 1
-                    await _redis_client.rpush(_EMAIL_QUEUE_KEY, json.dumps(item))
+                    await _REDIS_CLIENT.rpush(_EMAIL_QUEUE_KEY, json.dumps(item))
                     print(f"[alarm_dispatcher] Email queued for retry ({item['retries']}/{_MAX_RETRIES}): {item['subject']}")
                 elif not success:
                     print(f"[alarm_dispatcher] Email permanently failed after {_MAX_RETRIES} retries: {item['subject']}")
@@ -130,17 +130,17 @@ _email_aggregator = EmailAggregator()
 
 
 def register_ws(websocket):
-    _ws_connections.append(websocket)
+    _WS_CONNECTIONS.append(websocket)
 
 
 def unregister_ws(websocket):
-    if websocket in _ws_connections:
-        _ws_connections.remove(websocket)
+    if websocket in _WS_CONNECTIONS:
+        _WS_CONNECTIONS.remove(websocket)
 
 
 async def broadcast_alert(alert_data: dict):
     dead = []
-    for ws in _ws_connections:
+    for ws in _WS_CONNECTIONS:
         try:
             await ws.send_json(alert_data)
         except Exception:
@@ -148,9 +148,9 @@ async def broadcast_alert(alert_data: dict):
     for ws in dead:
         unregister_ws(ws)
 
-    if _redis_client is not None:
+    if _REDIS_CLIENT is not None:
         channel = config.REDIS_CH_ALERT()
-        await _redis_client.publish(channel, json.dumps(alert_data))
+        await _REDIS_CLIENT.publish(channel, json.dumps(alert_data))
 
 
 def _send_email_raw(subject: str, body: str) -> bool:
@@ -204,13 +204,13 @@ async def _check_level1_alerts(turbine_id: str, reading: dict, now: datetime, th
         critical = thresh.get("critical", float("inf"))
         if value > critical:
             key = f"{turbine_id}_{param_key}"
-            if key not in _threshold_exceed_start[turbine_id]:
-                _threshold_exceed_start[turbine_id][key] = now
+            if key not in _THRESHOLD_EXCEED_START[turbine_id]:
+                _THRESHOLD_EXCEED_START[turbine_id][key] = now
             else:
-                duration = (now - _threshold_exceed_start[turbine_id][key]).total_seconds()
+                duration = (now - _THRESHOLD_EXCEED_START[turbine_id][key]).total_seconds()
                 if duration >= level1_duration:
                     alert_key = f"L1_{key}"
-                    if alert_key not in _active_alerts:
+                    if alert_key not in _ACTIVE_ALERTS:
                         alert_data = {
                             "turbine_id": turbine_id,
                             "level": 1,
@@ -221,7 +221,7 @@ async def _check_level1_alerts(turbine_id: str, reading: dict, now: datetime, th
                             "threshold": critical,
                             "timestamp": now.isoformat(),
                         }
-                        _active_alerts[alert_key] = alert_data
+                        _ACTIVE_ALERTS[alert_key] = alert_data
                         influx_service.write_alert(
                             turbine_id, 1, "threshold_exceeded",
                             alert_data["message"], param_key, value, critical,
@@ -236,18 +236,18 @@ async def _check_level1_alerts(turbine_id: str, reading: dict, now: datetime, th
                         )
         else:
             key = f"{turbine_id}_{param_key}"
-            if key in _threshold_exceed_start[turbine_id]:
-                del _threshold_exceed_start[turbine_id][key]
+            if key in _THRESHOLD_EXCEED_START[turbine_id]:
+                del _THRESHOLD_EXCEED_START[turbine_id][key]
             alert_key = f"L1_{key}"
-            if alert_key in _active_alerts:
-                del _active_alerts[alert_key]
+            if alert_key in _ACTIVE_ALERTS:
+                del _ACTIVE_ALERTS[alert_key]
 
 
 async def _check_level2_alert(turbine_id: str, health_result: dict, reading: dict, level2_threshold: float):
     score = health_result.get("score", 100)
     if score < level2_threshold:
         alert_key = f"L2_{turbine_id}"
-        if alert_key not in _active_alerts:
+        if alert_key not in _ACTIVE_ALERTS:
             alert_data = {
                 "turbine_id": turbine_id,
                 "level": 2,
@@ -258,7 +258,7 @@ async def _check_level2_alert(turbine_id: str, health_result: dict, reading: dic
                 "threshold": level2_threshold,
                 "timestamp": datetime.utcnow().isoformat(),
             }
-            _active_alerts[alert_key] = alert_data
+            _ACTIVE_ALERTS[alert_key] = alert_data
             influx_service.write_alert(
                 turbine_id, 2, "health_score_low",
                 alert_data["message"], "health_score", score, level2_threshold,
@@ -271,26 +271,26 @@ async def _check_level2_alert(turbine_id: str, health_result: dict, reading: dic
                   "value": score, "threshold": level2_threshold,
                   "timestamp": datetime.utcnow().isoformat()}],
             )
-            _generate_work_order(turbine_id, score, reading)
+            spare_parts_linker.generate_work_order_with_spare_parts(turbine_id, score, reading)
     else:
         alert_key = f"L2_{turbine_id}"
-        if alert_key in _active_alerts:
-            del _active_alerts[alert_key]
+        if alert_key in _ACTIVE_ALERTS:
+            del _ACTIVE_ALERTS[alert_key]
 
 
 async def _check_level3_alert(turbine_id: str, reading: dict, level3_moisture: float):
     moisture = reading.get("moisture_content", 0)
-    _moisture_history[turbine_id].append(moisture)
-    if len(_moisture_history[turbine_id]) > 20:
-        _moisture_history[turbine_id] = _moisture_history[turbine_id][-20:]
+    _MOISTURE_HISTORY[turbine_id].append(moisture)
+    if len(_MOISTURE_HISTORY[turbine_id]) > 20:
+        _MOISTURE_HISTORY[turbine_id] = _MOISTURE_HISTORY[turbine_id][-20:]
 
     if moisture > level3_moisture:
-        hist = _moisture_history[turbine_id]
+        hist = _MOISTURE_HISTORY[turbine_id]
         if len(hist) >= 3:
             is_rising = all(hist[i] < hist[i + 1] for i in range(len(hist) - 3, len(hist) - 1))
             if is_rising:
                 alert_key = f"L3_{turbine_id}"
-                if alert_key not in _active_alerts:
+                if alert_key not in _ACTIVE_ALERTS:
                     alert_data = {
                         "turbine_id": turbine_id,
                         "level": 3,
@@ -301,7 +301,7 @@ async def _check_level3_alert(turbine_id: str, reading: dict, level3_moisture: f
                         "threshold": level3_moisture,
                         "timestamp": datetime.utcnow().isoformat(),
                     }
-                    _active_alerts[alert_key] = alert_data
+                    _ACTIVE_ALERTS[alert_key] = alert_data
                     influx_service.write_alert(
                         turbine_id, 3, "moisture_critical_rising",
                         alert_data["message"], "moisture_content", moisture,
@@ -317,29 +317,20 @@ async def _check_level3_alert(turbine_id: str, reading: dict, level3_moisture: f
                     )
     else:
         alert_key = f"L3_{turbine_id}"
-        if alert_key in _active_alerts:
-            del _active_alerts[alert_key]
-
-
-_work_order_counter = 0
+        if alert_key in _ACTIVE_ALERTS:
+            del _ACTIVE_ALERTS[alert_key]
 
 
 def _generate_work_order(turbine_id: str, score: float, reading: dict):
-    global _work_order_counter
-    _work_order_counter += 1
-    order_id = f"WO-{datetime.utcnow().strftime('%Y%m%d')}-{_work_order_counter:04d}"
-    spare_parts = health_evaluator.recommend_spare_parts(turbine_id, reading)
-    priority = "紧急" if score < 40 else "高"
-    reason = f"健康评分{score}，低于阈值{config.ALERT_LEVEL_2_THRESHOLD()}"
-    influx_service.write_work_order(turbine_id, order_id, score, reason, spare_parts, priority)
+    return spare_parts_linker.generate_work_order_with_spare_parts(turbine_id, score, reading)
 
 
 async def _sensor_listener():
     channel = config.REDIS_CH_SENSOR()
-    await _sensor_pubsub.subscribe(channel)
+    await _SENSOR_PUBSUB.subscribe(channel)
     print(f"[alarm_dispatcher] Subscribed to sensor channel: {channel}")
     try:
-        async for message in _sensor_pubsub.listen():
+        async for message in _SENSOR_PUBSUB.listen():
             if message["type"] == "message":
                 try:
                     reading = json.loads(message["data"])
@@ -351,15 +342,15 @@ async def _sensor_listener():
     except asyncio.CancelledError:
         pass
     finally:
-        await _sensor_pubsub.unsubscribe(channel)
+        await _SENSOR_PUBSUB.unsubscribe(channel)
 
 
 async def _health_listener():
     channel = config.REDIS_CH_HEALTH()
-    await _health_pubsub.subscribe(channel)
+    await _HEALTH_PUBSUB.subscribe(channel)
     print(f"[alarm_dispatcher] Subscribed to health channel: {channel}")
     try:
-        async for message in _health_pubsub.listen():
+        async for message in _HEALTH_PUBSUB.listen():
             if message["type"] == "message":
                 try:
                     event = json.loads(message["data"])
@@ -371,34 +362,34 @@ async def _health_listener():
     except asyncio.CancelledError:
         pass
     finally:
-        await _health_pubsub.unsubscribe(channel)
+        await _HEALTH_PUBSUB.unsubscribe(channel)
 
 
 async def start(loop: asyncio.AbstractEventLoop):
-    global _redis_client, _sensor_pubsub, _health_pubsub, _sensor_task, _health_task, _email_queue_task
-    _redis_client = aioredis.from_url(config.REDIS_URL(), decode_responses=True)
-    _sensor_pubsub = _redis_client.pubsub()
-    _health_pubsub = _redis_client.pubsub()
+    global _REDIS_CLIENT, _SENSOR_PUBSUB, _HEALTH_PUBSUB, _SENSOR_TASK, _HEALTH_TASK, _EMAIL_QUEUE_TASK
+    _REDIS_CLIENT = aioredis.from_url(config.REDIS_URL(), decode_responses=True)
+    _SENSOR_PUBSUB = _REDIS_CLIENT.pubsub()
+    _HEALTH_PUBSUB = _REDIS_CLIENT.pubsub()
 
-    _sensor_task = loop.create_task(_sensor_listener())
-    _health_task = loop.create_task(_health_listener())
-    _email_queue_task = loop.create_task(_email_queue.process_queue())
+    _SENSOR_TASK = loop.create_task(_sensor_listener())
+    _HEALTH_TASK = loop.create_task(_health_listener())
+    _EMAIL_QUEUE_TASK = loop.create_task(_email_queue.process_queue())
     print("[alarm_dispatcher] Started (email queue active)")
 
 
 async def stop():
-    global _redis_client, _sensor_pubsub, _health_pubsub, _sensor_task, _health_task, _email_queue_task
-    for task in [_sensor_task, _health_task, _email_queue_task]:
+    global _REDIS_CLIENT, _SENSOR_PUBSUB, _HEALTH_PUBSUB, _SENSOR_TASK, _HEALTH_TASK, _EMAIL_QUEUE_TASK
+    for task in [_SENSOR_TASK, _HEALTH_TASK, _EMAIL_QUEUE_TASK]:
         if task:
             task.cancel()
             try:
                 await task
             except asyncio.CancelledError:
                 pass
-    for ps in [_sensor_pubsub, _health_pubsub]:
+    for ps in [_SENSOR_PUBSUB, _HEALTH_PUBSUB]:
         if ps:
             await ps.close()
-    if _redis_client:
-        await _redis_client.close()
-        _redis_client = None
+    if _REDIS_CLIENT:
+        await _REDIS_CLIENT.close()
+        _REDIS_CLIENT = None
     print("[alarm_dispatcher] Stopped")

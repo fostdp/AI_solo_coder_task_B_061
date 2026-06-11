@@ -51,13 +51,14 @@ def write_sensor_data(reading: dict):
     get_write_api().write(bucket=config.INFLUX_BUCKET_SENSOR(), record=point)
 
 
-def write_health_score(turbine_id: str, score: float, ferrous_contrib: float, acid_contrib: float):
+def write_health_score(turbine_id: str, score: float, ferrous_contrib: float, acid_contrib: float, vibration_contrib: float = 0.0):
     point = (
         influxdb_client.Point("health_score")
         .tag("turbine_id", turbine_id)
         .field("score", score)
         .field("ferromagnetic_contribution", ferrous_contrib)
         .field("acid_contribution", acid_contrib)
+        .field("vibration_contribution", vibration_contrib)
         .time(datetime.utcnow())
     )
     get_write_api().write(bucket=config.INFLUX_BUCKET_HEALTH(), record=point)
@@ -226,3 +227,103 @@ def query_alerts_recent(hours: int = 24) -> list:
                 "time": record.get_time().isoformat() if record.get_time() else None,
             })
     return results
+
+
+def write_vibration_data(reading: dict):
+    point = (
+        influxdb_client.Point("vibration_sensor")
+        .tag("turbine_id", reading["turbine_id"])
+        .tag("sensor_id", reading.get("sensor_id", "V01"))
+        .field("vibration_rms", float(reading.get("vibration_rms", 0)))
+        .field("peak_amplitude", float(reading.get("peak_amplitude", 0)))
+        .field("kurtosis", float(reading.get("kurtosis", 0)))
+        .field("crest_factor", float(reading.get("crest_factor", 0)))
+        .field("dominant_frequency", float(reading.get("dominant_frequency", 0)))
+        .field("gear_mesh_amplitude", float(reading.get("gear_mesh_amplitude", 0)))
+        .field("bpfo_amplitude", float(reading.get("bpfo_amplitude", 0)))
+        .field("bpfi_amplitude", float(reading.get("bpfi_amplitude", 0)))
+        .field("bsf_amplitude", float(reading.get("bsf_amplitude", 0)))
+        .field("ftf_amplitude", float(reading.get("ftf_amplitude", 0)))
+    )
+    if reading.get("timestamp"):
+        point = point.time(reading["timestamp"])
+    else:
+        point = point.time(datetime.utcnow())
+    get_write_api().write(bucket=config.INFLUX_BUCKET_VIBRATION(), record=point)
+
+
+def query_latest_vibration_readings() -> dict:
+    try:
+        query = '''
+        from(bucket: "{}")
+          |> range(start: -5m)
+          |> filter(fn: (r) => r["_measurement"] == "vibration_sensor")
+          |> pivot(rowKey:["_time","turbine_id"], columnKey: ["_field"], valueColumn: "_value")
+          |> group(columns: ["turbine_id"])
+          |> last()
+        '''.format(config.INFLUX_BUCKET_VIBRATION())
+        tables = get_query_api().query(query, org=config.INFLUX_ORG())
+        readings = {}
+        for table in tables:
+            for record in table.records:
+                tid = record.values.get("turbine_id")
+                readings[tid] = {
+                    "vibration_rms": record.values.get("vibration_rms", 0),
+                    "peak_amplitude": record.values.get("peak_amplitude", 0),
+                    "kurtosis": record.values.get("kurtosis", 0),
+                    "crest_factor": record.values.get("crest_factor", 0),
+                    "dominant_frequency": record.values.get("dominant_frequency", 0),
+                    "gear_mesh_amplitude": record.values.get("gear_mesh_amplitude", 0),
+                    "bpfo_amplitude": record.values.get("bpfo_amplitude", 0),
+                    "bpfi_amplitude": record.values.get("bpfi_amplitude", 0),
+                    "bsf_amplitude": record.values.get("bsf_amplitude", 0),
+                    "ftf_amplitude": record.values.get("ftf_amplitude", 0),
+                    "time": record.get_time().isoformat() if record.get_time() else None,
+                }
+        return readings
+    except Exception:
+        return {}
+
+
+def query_vibration_history(turbine_id: str, days: int = 7) -> list:
+    try:
+        query = '''
+        from(bucket: "{}")
+          |> range(start: -{}d)
+          |> filter(fn: (r) => r["_measurement"] == "vibration_sensor")
+          |> filter(fn: (r) => r["turbine_id"] == "{}")
+          |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
+        '''.format(config.INFLUX_BUCKET_VIBRATION(), days, turbine_id)
+        tables = get_query_api().query(query, org=config.INFLUX_ORG())
+        results = []
+        for table in tables:
+            for record in table.records:
+                results.append({
+                    "time": record.get_time().isoformat() if record.get_time() else None,
+                    "vibration_rms": record.values.get("vibration_rms"),
+                    "peak_amplitude": record.values.get("peak_amplitude"),
+                    "kurtosis": record.values.get("kurtosis"),
+                    "gear_mesh_amplitude": record.values.get("gear_mesh_amplitude"),
+                    "bpfo_amplitude": record.values.get("bpfo_amplitude"),
+                    "bpfi_amplitude": record.values.get("bpfi_amplitude"),
+                })
+        return results
+    except Exception:
+        return []
+
+
+def write_purchase_request(pr_id: str, part_number: str, part_name: str,
+                           quantity: int, turbine_id: str, order_id: str, eta_days: int = None):
+    point = (
+        influxdb_client.Point("purchase_request")
+        .tag("request_id", pr_id)
+        .tag("turbine_id", turbine_id)
+        .tag("order_id", order_id)
+        .tag("part_number", part_number)
+        .tag("status", "submitted")
+        .field("part_name", part_name)
+        .field("quantity", quantity)
+        .field("eta_days", eta_days or 0)
+        .time(datetime.utcnow())
+    )
+    get_write_api().write(bucket=config.INFLUX_BUCKET_PURCHASE_REQUESTS(), record=point)

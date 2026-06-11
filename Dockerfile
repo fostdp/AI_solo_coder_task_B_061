@@ -20,6 +20,9 @@ COPY models.py .
 COPY mqtt_gateway.py .
 COPY health_evaluator.py .
 COPY alarm_dispatcher.py .
+COPY life_predictor.py .
+COPY vibration_analyzer.py .
+COPY erp_service.py .
 COPY main.py .
 COPY gunicorn.conf.py .
 COPY static/ static/

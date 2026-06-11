@@ -15,13 +15,15 @@
         .header .dot.green { background: #22c55e; }
         .header .dot.yellow { background: #eab308; }
         .header .dot.red { background: #ef4444; }
+        .header .btn-comparison { background: #334155; color: #60a5fa; border: 1px solid #475569; padding: 6px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+        .header .btn-comparison:hover { background: #475569; }
         .main { display: flex; height: calc(100vh - 60px); }
         .left-panel { width: 55%; border-right: 1px solid #334155; display: flex; flex-direction: column; }
         .right-panel { width: 45%; display: flex; flex-direction: column; overflow-y: auto; }
         .panel-title { padding: 12px 20px; font-size: 14px; font-weight: 600; color: #94a3b8; border-bottom: 1px solid #1e293b; background: #1e293b; display: flex; align-items: center; justify-content: space-between; }
         .canvas-container { flex: 1; position: relative; background: #0f172a; }
         .detail-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 100; }
-        .detail-panel { position: fixed; right: -520px; top: 0; width: 520px; height: 100%; background: #1e293b; z-index: 101; transition: right 0.3s ease; overflow-y: auto; border-left: 1px solid #334155; }
+        .detail-panel { position: fixed; right: -580px; top: 0; width: 580px; height: 100%; background: #1e293b; z-index: 101; transition: right 0.3s ease; overflow-y: auto; border-left: 1px solid #334155; }
         .detail-panel.open { right: 0; }
         .detail-header { padding: 20px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
         .detail-header h2 { font-size: 18px; color: #60a5fa; }
@@ -55,6 +57,43 @@
         .priority-tag.medium { background: rgba(34,197,94,0.2); color: #22c55e; }
         .no-data { text-align: center; color: #64748b; padding: 24px; font-size: 13px; }
         .tooltip { position: absolute; background: #334155; color: #e2e8f0; padding: 8px 12px; border-radius: 6px; font-size: 12px; pointer-events: none; z-index: 50; display: none; white-space: nowrap; }
+
+        .life-countdown { text-align: center; padding: 12px; border-radius: 8px; margin-bottom: 8px; }
+        .life-countdown.urgent { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.3); }
+        .life-countdown.warning { background: rgba(234,179,8,0.1); border: 1px solid rgba(234,179,8,0.2); }
+        .life-countdown.normal { background: rgba(34,197,94,0.1); border: 1px solid rgba(34,197,94,0.2); }
+        .countdown-number { font-size: 48px; font-weight: 700; line-height: 1; }
+        .life-countdown.urgent .countdown-number { color: #ef4444; }
+        .life-countdown.warning .countdown-number { color: #eab308; }
+        .life-countdown.normal .countdown-number { color: #22c55e; }
+        .countdown-label { font-size: 16px; color: #94a3b8; margin-top: 4px; }
+        .countdown-sub { font-size: 12px; color: #64748b; margin-top: 8px; }
+        .countdown-confidence { font-size: 11px; margin-top: 4px; }
+        .life-detail { font-size: 11px; color: #94a3b8; padding: 8px 0; line-height: 1.8; }
+
+        .comparison-modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); z-index: 200; align-items: center; justify-content: center; }
+        .comparison-content { background: #1e293b; width: 90%; max-width: 1200px; max-height: 90vh; border-radius: 12px; overflow-y: auto; border: 1px solid #334155; }
+        .comparison-header { padding: 20px 24px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+        .comparison-header h2 { font-size: 18px; color: #60a5fa; }
+        .comparison-controls { padding: 16px 24px; border-bottom: 1px solid #1e293b; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+        .comparison-controls select { background: #0f172a; color: #e2e8f0; border: 1px solid #475569; padding: 6px 12px; border-radius: 6px; font-size: 13px; }
+        .comparison-controls button { padding: 6px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; border: none; }
+        .btn-run { background: #3b82f6; color: #fff; }
+        .btn-run:hover { background: #2563eb; }
+        .btn-secondary { background: #334155; color: #94a3b8; }
+        .btn-secondary:hover { background: #475569; }
+        .comparison-selector { padding: 16px 24px; max-height: 180px; overflow-y: auto; border-bottom: 1px solid #1e293b; }
+        .comparison-group { margin-bottom: 12px; }
+        .comparison-group-label { font-size: 12px; color: #64748b; margin-bottom: 6px; font-weight: 600; }
+        .comparison-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+        .comparison-chip { padding: 4px 10px; border-radius: 16px; font-size: 12px; background: #0f172a; border: 1px solid #334155; cursor: pointer; display: flex; align-items: center; gap: 4px; transition: all 0.15s; }
+        .comparison-chip:hover { border-color: #60a5fa; }
+        .comparison-chip.selected { background: rgba(96,165,250,0.15); border-color: #60a5fa; color: #60a5fa; }
+        .chip-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+        .comparison-charts { padding: 24px; }
+        .comparison-chart-section { margin-bottom: 24px; }
+        .comparison-chart-section h3 { font-size: 14px; color: #94a3b8; margin-bottom: 8px; }
+        .comparison-chart-canvas { width: 100%; height: 200px; background: #0f172a; border-radius: 8px; border: 1px solid #334155; }
     </style>
 </head>
 <body>
@@ -66,6 +105,7 @@
             <div class="status-item"><span class="dot red"></span><span id="criticalCount">0</span> 严重</div>
             <div class="status-item" style="color:#64748b">|</div>
             <div class="status-item" style="color:#94a3b8">风机总数: 80</div>
+            <button class="btn-comparison" id="openComparison">📊 多风机对比</button>
         </div>
     </div>
     <div class="main">
@@ -110,6 +150,10 @@
         <div class="detail-body">
             <div id="detailHealth"></div>
             <div class="chart-section">
+                <h3>⏳ 润滑油剩余寿命预测</h3>
+                <div id="lifeCountdown"></div>
+            </div>
+            <div class="chart-section">
                 <h3>📈 近7天油液参数趋势</h3>
                 <canvas class="chart-canvas" id="sensorChart"></canvas>
             </div>
@@ -117,11 +161,55 @@
                 <h3>💚 近7天健康度变化轨迹</h3>
                 <canvas class="chart-canvas" id="healthChart"></canvas>
             </div>
+            <div class="chart-section">
+                <h3>🔊 振动频谱分析</h3>
+                <canvas class="chart-canvas" id="spectrumChart" style="height:240px"></canvas>
+            </div>
         </div>
     </div>
 
+    <div class="comparison-modal" id="comparisonModal">
+        <div class="comparison-content">
+            <div class="comparison-header">
+                <h2>📊 多风机健康对比分析</h2>
+                <button class="close-btn" id="comparisonClose">&times;</button>
+            </div>
+            <div class="comparison-controls">
+                <select id="comparisonGroupBy">
+                    <option value="none">不分组</option>
+                    <option value="model">按机型分组</option>
+                    <option value="status">按状态分组</option>
+                </select>
+                <button class="btn-secondary" id="comparisonSelectAll">全选(限10)</button>
+                <button class="btn-secondary" id="comparisonClearAll">清除</button>
+                <button class="btn-run" id="comparisonRun">开始对比</button>
+            </div>
+            <div class="comparison-selector" id="comparisonSelector"></div>
+            <div class="comparison-charts">
+                <div class="comparison-chart-section">
+                    <h3>💚 健康评分对比</h3>
+                    <canvas class="comparison-chart-canvas" id="comparisonHealthChart" style="height:280px"></canvas>
+                </div>
+                <div class="comparison-chart-section">
+                    <h3>🧪 粘度对比</h3>
+                    <canvas class="comparison-chart-canvas" id="comparisonviscosityChart"></canvas>
+                </div>
+                <div class="comparison-chart-section">
+                    <h3>⚗️ 酸值对比</h3>
+                    <canvas class="comparison-chart-canvas" id="comparisonacid_valueChart"></canvas>
+                </div>
+                <div class="comparison-chart-section">
+                    <h3>🔩 铁磁颗粒对比</h3>
+                    <canvas class="comparison-chart-canvas" id="comparisonferromagnetic_particlesChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div id="comparisonOverlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;z-index:199;"></div>
+
     <script src="/static/windfarm_map.js"></script>
     <script src="/static/turbine_detail.js"></script>
+    <script src="/static/comparison.js"></script>
     <script>
     (function() {
         const API = window.location.origin;
@@ -133,6 +221,7 @@
         });
 
         const detailPanel = new TurbineDetail('detailPanel', 'detailOverlay', API);
+        const comparisonView = new ComparisonView('comparisonModal', API);
 
         function updateHeatmap() {
             const grid = document.getElementById('heatmapGrid');
@@ -170,6 +259,7 @@
                 turbines = data.turbines || [];
                 windfarmMap.updateTurbines(turbines);
                 detailPanel.setTurbines(turbines);
+                comparisonView.setTurbines(turbines);
                 updateStatusBar();
                 updateHeatmap();
             } catch (e) { console.error(e); }
@@ -238,6 +328,13 @@
             };
             ws.onerror = function() { ws.close(); };
         }
+
+        document.getElementById('openComparison').addEventListener('click', () => {
+            comparisonView.open();
+        });
+        document.getElementById('comparisonOverlay').addEventListener('click', () => {
+            comparisonView.close();
+        });
 
         fetchTurbinesStatus();
         fetchAlerts();

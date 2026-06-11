@@ -131,9 +131,79 @@ mqtt:
   broker: localhost
   port: 1883
   topic: "windfarm/+/gearbox/+"
+  vibration_topic: "windfarm/+/vibration/+"
   num_groups: 8
   turbines_per_group: 10
   group_queue_size: 500
+
+vibration:
+  sampling_rate: 10240
+  fft_size: 2048
+  gear_mesh_freq_hz: 320.0
+  bearing_bpfo_hz: 89.5
+  bearing_bpfi_hz: 130.5
+  bearing_bsf_hz: 58.2
+  bearing_ftf_hz: 11.3
+  vibration_rms_warning: 5.0
+  vibration_rms_critical: 10.0
+  fault_amplitude_threshold: 0.3
+  models:
+    2mw_standard:
+      gear_mesh_freq_hz: 280.0
+      bearing_bpfo_hz: 78.3
+      bearing_bpfi_hz: 121.7
+      bearing_bsf_hz: 52.4
+      bearing_ftf_hz: 10.1
+    2mw_offshore:
+      gear_mesh_freq_hz: 320.0
+      bearing_bpfo_hz: 89.5
+      bearing_bpfi_hz: 130.5
+      bearing_bsf_hz: 58.2
+      bearing_ftf_hz: 11.3
+    3mw_offshore:
+      gear_mesh_freq_hz: 380.0
+      bearing_bpfo_hz: 102.1
+      bearing_bpfi_hz: 147.9
+      bearing_bsf_hz: 65.8
+      bearing_ftf_hz: 12.7
+
+life_prediction:
+  min_data_points: 10
+  viscosity_critical_low: 240.0
+  acid_critical_high: 2.5
+  prediction_horizon_days: 180
+  confidence_threshold: 0.7
+
+erp:
+  base_url: "http://erp-sim:9000"
+  inventory_check_enabled: true
+  purchase_request_enabled: true
+  simulated_delivery_days_min: 3
+  simulated_delivery_days_max: 14
+  simulated_stock_min: 0
+  simulated_stock_max: 50
+
+turbine_metadata:
+  T001: { install_year: 2019, operating_hours: 35000 }
+  T002: { install_year: 2019, operating_hours: 34200 }
+  T003: { install_year: 2020, operating_hours: 31000 }
+  T004: { install_year: 2020, operating_hours: 30500 }
+  T005: { install_year: 2020, operating_hours: 29800 }
+  T006: { install_year: 2021, operating_hours: 26000 }
+  T007: { install_year: 2021, operating_hours: 25500 }
+  T008: { install_year: 2021, operating_hours: 25100 }
+  T009: { install_year: 2022, operating_hours: 21000 }
+  T010: { install_year: 2022, operating_hours: 20500 }
+  T011: { install_year: 2018, operating_hours: 42000 }
+  T012: { install_year: 2018, operating_hours: 41500 }
+  T013: { install_year: 2019, operating_hours: 38000 }
+  T014: { install_year: 2019, operating_hours: 37200 }
+  T015: { install_year: 2020, operating_hours: 33000 }
+  T016: { install_year: 2018, operating_hours: 43000 }
+  T017: { install_year: 2018, operating_hours: 42800 }
+  T018: { install_year: 2019, operating_hours: 39000 }
+  T019: { install_year: 2020, operating_hours: 34000 }
+  T020: { install_year: 2020, operating_hours: 33500 }
 
 influxdb:
   url: http://localhost:8086
@@ -144,6 +214,9 @@ influxdb:
     alerts: alerts
     health: health_scores
     workorders: work_orders
+    vibration: vibration_data
+    life_prediction: life_predictions
+    purchase_requests: purchase_requests
 
 redis:
   url: redis://localhost:6379/0
@@ -151,6 +224,7 @@ redis:
     sensor_data: wind:sensor_data
     health_events: wind:health_events
     alert_events: wind:alert_events
+    vibration_data: wind:vibration_data
 
 smtp:
   host: smtp.example.com

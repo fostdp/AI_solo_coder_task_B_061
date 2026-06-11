@@ -11,6 +11,11 @@ import influx_service
 import health_evaluator
 import alarm_dispatcher
 import mqtt_gateway
+import life_predictor
+import vibration_analyzer
+import multifan_compare
+import spare_parts_linker
+import erp_service
 
 
 class CacheControlMiddleware(BaseHTTPMiddleware):
@@ -151,6 +156,109 @@ async def get_turbine_models():
         "models": list(cfg.get("turbine_models", {}).keys()),
         "mapping": cfg.get("turbine_model_mapping", {}),
     }
+
+
+@app.get("/api/turbines/{turbine_id}/life-prediction")
+async def get_life_prediction(turbine_id: str, days: int = Query(default=30, ge=7, le=90)):
+    result = life_predictor.predict_remaining_life(turbine_id, days)
+    return result
+
+
+@app.get("/api/turbines/{turbine_id}/vibration-spectrum")
+async def get_vibration_spectrum(turbine_id: str):
+    result = vibration_analyzer.analyze_vibration(turbine_id)
+    return result
+
+
+@app.get("/api/turbines/{turbine_id}/vibration-history")
+async def get_vibration_history(turbine_id: str, days: int = Query(default=7, ge=1, le=30)):
+    data = influx_service.query_vibration_history(turbine_id, days)
+    return {"turbine_id": turbine_id, "days": days, "data": data}
+
+
+@app.get("/api/turbines/{turbine_id}/metadata")
+async def get_turbine_metadata(turbine_id: str):
+    metadata = config.get_turbine_metadata(turbine_id)
+    model = config.get_turbine_model(turbine_id)
+    return {
+        "turbine_id": turbine_id,
+        "model": model,
+        "install_year": metadata.get("install_year", 2020),
+        "operating_hours": metadata.get("operating_hours", 20000),
+    }
+
+
+@app.get("/api/turbines/comparison")
+async def get_turbines_comparison(
+    turbine_ids: str = Query(..., description="Comma-separated turbine IDs"),
+    days: int = Query(default=7, ge=1, le=30),
+    group_by: str = Query(default="none", description="Group by: model, install_year, status, operating_hours, none")
+):
+    ids = [tid.strip() for tid in turbine_ids.split(",") if tid.strip()]
+    result = multifan_compare.compare_turbines(ids, days)
+    if group_by != "none":
+        group_stats = multifan_compare.get_grouped_stats(ids, group_by, days)
+        result["group_stats"] = group_stats
+    return result
+
+
+@app.get("/api/inventory/check")
+async def check_inventory(part_names: str = Query(..., description="Comma-separated part names")):
+    names = [n.strip() for n in part_names.split(",") if n.strip()]
+    result = erp_service.check_inventory(names)
+    return {"inventory": result}
+
+
+@app.get("/api/inventory/all")
+async def get_all_inventory():
+    result = erp_service.get_all_inventory()
+    return {"inventory": result}
+
+
+@app.get("/api/purchase-requests")
+async def get_purchase_requests(
+    turbine_id: str = Query(default=None),
+    order_id: str = Query(default=None)
+):
+    result = erp_service.get_purchase_requests(turbine_id, order_id)
+    return {"purchase_requests": result}
+
+
+@app.get("/api/work-orders/{order_id}/details")
+async def get_work_order_details(order_id: str):
+    work_orders = influx_service.query_work_orders("pending")
+    for wo in work_orders:
+        if wo.get("order_id") == order_id:
+            spare_parts = wo.get("spare_parts", [])
+            inventory = erp_service.check_inventory(spare_parts) if spare_parts else {}
+            purchase_reqs = erp_service.get_purchase_requests(order_id=order_id)
+            wo["inventory_status"] = inventory
+            wo["purchase_requests"] = purchase_reqs
+            return wo
+    return {"error": "Work order not found"}
+
+
+@app.get("/api/comparison/cache/refresh")
+async def refresh_comparison_cache(
+    turbine_ids: str = Query(default=None, description="Comma-separated turbine IDs"),
+    days: int = Query(default=7, ge=1, le=30)
+):
+    ids = None
+    if turbine_ids:
+        ids = [tid.strip() for tid in turbine_ids.split(",") if tid.strip()]
+    result = multifan_compare.refresh_cache_table(ids, days)
+    return {"refreshed": len(result), "turbine_ids": list(result.keys())}
+
+
+@app.get("/api/comparison/grouped-stats")
+async def get_grouped_stats(
+    turbine_ids: str = Query(..., description="Comma-separated turbine IDs"),
+    group_by: str = Query(default="model", description="Group by field"),
+    days: int = Query(default=7, ge=1, le=30)
+):
+    ids = [tid.strip() for tid in turbine_ids.split(",") if tid.strip()]
+    result = multifan_compare.get_grouped_stats(ids, group_by, days)
+    return result
 
 
 @app.on_event("startup")
